@@ -75,6 +75,16 @@ impl SystemdDiagnostics {
         if let Some(valid_directives) = self.section_directives.get(section.name.as_str()) {
             for directive in &section.directives {
                 if !valid_directives.contains(directive.key.as_str()) {
+                    let mut message = format!(
+                        "Unknown directive '{}' in [{}] section",
+                        directive.key, section.name
+                    );
+                    if let Some(canonical) =
+                        SystemdConstants::canonical_directive(&section.name, &directive.key)
+                            .filter(|canonical| *canonical != directive.key)
+                    {
+                        message.push_str(&format!(". Did you mean '{canonical}'?"));
+                    }
                     diagnostics.push(Diagnostic {
                         range: Range::new(
                             Position::new(directive.line_number, directive.column_range.0),
@@ -82,10 +92,7 @@ impl SystemdDiagnostics {
                         ),
                         severity: Some(DiagnosticSeverity::WARNING),
                         source: Some(SystemdConstants::APP_NAME.to_string()),
-                        message: format!(
-                            "Unknown directive '{}' in [{}] section",
-                            directive.key, section.name
-                        ),
+                        message,
                         ..Diagnostic::default()
                     });
                 }
@@ -255,6 +262,32 @@ mod tests {
             "Unknown directive 'InvalidDirective' in [Unit] section"
         );
         assert_eq!(result[0].severity, Some(DiagnosticSeverity::WARNING));
+    }
+
+    #[test]
+    fn test_miscased_directive_suggests_canonical_name() {
+        let unit = create_test_unit(vec![("Service", vec![("execstart", "/bin/true")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0].message,
+            "Unknown directive 'execstart' in [Service] section. Did you mean 'ExecStart'?"
+        );
+    }
+
+    #[test]
+    fn test_directive_from_another_section_has_no_suggestion() {
+        let unit = create_test_unit(vec![("Unit", vec![("Type", "simple")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0].message,
+            "Unknown directive 'Type' in [Unit] section"
+        );
     }
 
     #[test]
