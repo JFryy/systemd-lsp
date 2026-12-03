@@ -61,7 +61,7 @@ The host (numeric) GID, or group name to use as the group for the volume. Differ
 
 ### Image=
 
-Specifies the image the volume is based on when `Driver` is set to the `image`.
+Specifies the image the volume is based on when `Driver` is set to `image`.
 It is recommended to use a fully qualified image name rather than a short name, both for
 performance and robustness reasons.
 
@@ -89,7 +89,7 @@ The mount options to use for a filesystem as used by the **mount(8)** command `-
 This key contains a list of arguments passed directly to the end of the `podman volume create` command
 in the generated file (right before the name of the volume in the command line). It can be used to
 access Podman features otherwise unsupported by the generator. Since the generator is unaware
-of what unexpected interactions can be caused by these arguments, is not recommended to use
+of what unexpected interactions can be caused by these arguments, it is not recommended to use
 this option.
 
 The format of this is a space separated list of arguments, which can optionally be individually

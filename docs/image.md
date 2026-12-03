@@ -19,7 +19,7 @@ This is equivalent to the Podman `--all-tags` option.
 
 ### Arch=
 
-Override the architecture, defaults to hosts, of the image to be pulled.
+Override the architecture, defaults to hosts’, of the image to be pulled.
 
 This is equivalent to the Podman `--arch` option.
 
@@ -91,7 +91,7 @@ requires setting
 
 ### OS=
 
-Override the OS, defaults to hosts, of the image to be pulled.
+Override the OS, defaults to hosts’, of the image to be pulled.
 
 This is equivalent to the Podman `--os` option.
 
