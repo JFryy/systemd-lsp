@@ -1,14 +1,21 @@
 use log::debug;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use tower_lsp_server::ls_types::{GotoDefinitionResponse, Location, Position, Range, Uri};
 
 use crate::constants::SystemdConstants;
 use crate::parser::SystemdParser;
 
+/// Serves section documentation as Markdown files in a per-process directory, one
+/// stable file per section, so editor tabs and back-navigation keep their content.
 #[derive(Debug)]
-// this is the shared file for loading the embedded documentation
 pub struct SystemdDefinitionProvider {
-    shared_temp_file: Option<PathBuf>,
+    /// Preferred directory name; the directory actually used is claimed on first request.
+    preferred_dir: Option<PathBuf>,
+    /// Directory this instance created and still owns. Only this one is written to or
+    /// removed; cleanup releases it, and a later request claims a fresh one.
+    owned_dir: Mutex<Option<PathBuf>>,
 }
 
 impl Default for SystemdDefinitionProvider {
@@ -19,30 +26,55 @@ impl Default for SystemdDefinitionProvider {
 
 impl SystemdDefinitionProvider {
     pub fn new() -> Self {
-        // Create a single shared temp file for all documentation
-        let shared_temp_file = if let Ok(temp_dir) = std::env::temp_dir().canonicalize() {
-            let temp_file = temp_dir.join("systemdls-documentation.md");
-
-            // Create the file with initial content if it doesn't exist
-            if !temp_file.exists() {
-                let initial_content = "# systemd Documentation\n\nSelect a section header and use goto definition to view documentation.\n";
-                if std::fs::write(&temp_file, initial_content).is_ok() {
-                    debug!("Created shared temp file for documentation");
-                    Some(temp_file)
-                } else {
-                    debug!("Failed to create shared temp file");
-                    None
-                }
-            } else {
-                debug!("Reusing existing shared temp file");
-                Some(temp_file)
+        // Canonicalized so the returned file URIs match what editors resolve (e.g. /var vs /private/var).
+        let preferred_dir = match std::env::temp_dir().canonicalize() {
+            Ok(temp_dir) => Some(temp_dir.join(format!("systemd-lsp-{}", std::process::id()))),
+            Err(e) => {
+                debug!("Failed to get temp directory: {e}");
+                None
             }
-        } else {
-            debug!("Failed to get temp directory");
-            None
         };
+        Self {
+            preferred_dir,
+            owned_dir: Mutex::new(None),
+        }
+    }
 
-        Self { shared_temp_file }
+    #[cfg(test)]
+    fn with_docs_dir(docs_dir: PathBuf) -> Self {
+        Self {
+            preferred_dir: Some(docs_dir),
+            owned_dir: Mutex::new(None),
+        }
+    }
+
+    /// Creates a fresh private directory at `preferred` or a numbered variant of it.
+    /// Never reuses an existing directory, so files we write and later delete are our own.
+    fn claim_dir(preferred: &Path) -> Option<PathBuf> {
+        for attempt in 0..16 {
+            let candidate = if attempt == 0 {
+                preferred.to_path_buf()
+            } else {
+                let mut name = preferred.as_os_str().to_owned();
+                name.push(format!("-{attempt}"));
+                PathBuf::from(name)
+            };
+
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+
+            match builder.create(&candidate) {
+                Ok(()) => return Some(candidate),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    debug!("Failed to create {candidate:?}: {e}");
+                    return None;
+                }
+            }
+        }
+        debug!("No free documentation directory near {preferred:?}");
+        None
     }
 
     pub fn get_definition(
@@ -84,23 +116,40 @@ impl SystemdDefinitionProvider {
         &self,
         section_name: &str,
     ) -> Option<GotoDefinitionResponse> {
-        let content = SystemdConstants::section_documentation_for(section_name);
+        let docs = SystemdConstants::section_documentation();
+        let Some(section) = docs
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case(section_name))
+        else {
+            debug!("No documentation available for section: {section_name}");
+            return None;
+        };
+        let content = docs[section];
 
-        // Update the shared temp file with the requested section's documentation
-        if let Some(temp_file) = &self.shared_temp_file {
-            if let Some(content) = content {
-                if std::fs::write(temp_file, content).is_ok() {
-                    debug!("Updated shared temp file with {section_name} documentation");
-                    if let Some(uri) = Uri::from_file_path(temp_file) {
-                        let location = Location::new(uri, Range::default());
-                        return Some(GotoDefinitionResponse::Scalar(location));
-                    }
-                }
+        // Held through the write so cleanup cannot remove the directory mid-request.
+        let mut owned_dir = self
+            .owned_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if owned_dir.is_none() {
+            *owned_dir = Self::claim_dir(self.preferred_dir.as_deref()?);
+        }
+        let doc_file = owned_dir
+            .as_deref()?
+            .join(format!("{}.md", section.to_lowercase()));
+        if std::fs::read_to_string(&doc_file).ok().as_deref() != Some(content) {
+            if let Err(e) = std::fs::write(&doc_file, content) {
+                debug!("Failed to write {section} documentation: {e}");
+                return None;
             }
+            debug!("Wrote {section} documentation to {doc_file:?}");
         }
 
-        debug!("No documentation available for section: {section_name}");
-        None
+        let uri = Uri::from_file_path(&doc_file)?;
+        Some(GotoDefinitionResponse::Scalar(Location::new(
+            uri,
+            Range::default(),
+        )))
     }
 
     /// Get embedded documentation for a section
@@ -108,15 +157,17 @@ impl SystemdDefinitionProvider {
         SystemdConstants::section_documentation_for(section_key)
     }
 
-    /// Clean up temporary documentation files
+    /// Removes the documentation directory this instance created, if any.
     pub fn cleanup_temp_files(&self) {
-        if let Some(temp_file) = &self.shared_temp_file {
-            if temp_file.exists() {
-                if let Err(e) = std::fs::remove_file(temp_file) {
-                    debug!("Failed to remove shared temp file: {e}");
-                } else {
-                    debug!("Cleaned up shared temp file");
-                }
+        let owned_dir = self
+            .owned_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(docs_dir) = owned_dir {
+            match std::fs::remove_dir_all(&docs_dir) {
+                Ok(()) => debug!("Cleaned up {docs_dir:?}"),
+                Err(e) => debug!("Failed to remove {docs_dir:?}: {e}"),
             }
         }
     }
@@ -169,10 +220,168 @@ mod tests {
         let Some(GotoDefinitionResponse::Scalar(location)) = result else {
             panic!("expected a scalar location, got {result:?}");
         };
-        assert!(location
-            .uri
-            .to_string()
-            .contains("systemdls-documentation.md"));
+        let path = location.uri.to_file_path().unwrap();
+        assert_eq!(path.file_name().unwrap(), "unit.md");
+        let dir_name = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
+        assert!(dir_name.starts_with(&format!("systemd-lsp-{}", std::process::id())));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            SystemdConstants::section_documentation()["Unit"]
+        );
+        provider.cleanup_temp_files();
+    }
+
+    fn definition_path(
+        provider: &SystemdDefinitionProvider,
+        parser: &SystemdParser,
+        uri: &Uri,
+        line: u32,
+    ) -> PathBuf {
+        match provider.get_definition(parser, uri, &Position::new(line, 0)) {
+            Some(GotoDefinitionResponse::Scalar(location)) => {
+                location.uri.to_file_path().unwrap().into_owned()
+            }
+            other => panic!("expected a scalar location, got {other:?}"),
+        }
+    }
+
+    /// A fresh directory created by the test and removed on drop; providers under test
+    /// claim directories inside it, so tests never touch paths they did not create.
+    struct TestRoot(PathBuf);
+
+    impl TestRoot {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "systemd-lsp-test-{}-{name}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn docs_dir(&self) -> PathBuf {
+            self.0.join("docs")
+        }
+    }
+
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn test_each_section_gets_its_own_stable_file() {
+        let root = TestRoot::new("stable");
+        let dir = root.docs_dir();
+        let provider = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let parser = SystemdParser::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        parser.update_document(&uri, "[Service]\nType=simple\n\n[unit]\nDescription=x\n");
+
+        let service = definition_path(&provider, &parser, &uri, 0);
+        let unit = definition_path(&provider, &parser, &uri, 3);
+
+        assert_eq!(service, dir.join("service.md"));
+        assert_eq!(unit, dir.join("unit.md"));
+        assert_eq!(definition_path(&provider, &parser, &uri, 0), service);
+        assert_eq!(
+            std::fs::read_to_string(&service).unwrap(),
+            SystemdConstants::section_documentation()["Service"]
+        );
+
+        provider.cleanup_temp_files();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn test_instances_never_share_or_delete_each_others_dirs() {
+        let root = TestRoot::new("shared");
+        let dir = root.docs_dir();
+        let first = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let second = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let parser = SystemdParser::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        parser.update_document(&uri, "[Service]\nType=simple\n");
+
+        let first_file = definition_path(&first, &parser, &uri, 0);
+        let second_file = definition_path(&second, &parser, &uri, 0);
+        assert_eq!(first_file, dir.join("service.md"));
+        assert_eq!(
+            second_file,
+            PathBuf::from(format!("{}-1", dir.display())).join("service.md")
+        );
+
+        first.cleanup_temp_files();
+        assert!(!dir.exists());
+        assert!(second_file.exists());
+        second.cleanup_temp_files();
+        assert!(!second_file.exists());
+    }
+
+    #[test]
+    fn test_cleanup_releases_the_directory() {
+        let root = TestRoot::new("reclaim");
+        let dir = root.docs_dir();
+        let first = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let second = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let parser = SystemdParser::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        parser.update_document(&uri, "[Service]\nType=simple\n");
+
+        assert_eq!(
+            definition_path(&first, &parser, &uri, 0),
+            dir.join("service.md")
+        );
+        first.cleanup_temp_files();
+
+        // The same path is now legitimately claimed by another instance.
+        let second_file = definition_path(&second, &parser, &uri, 0);
+        assert_eq!(second_file, dir.join("service.md"));
+
+        first.cleanup_temp_files();
+        assert!(second_file.exists());
+
+        let first_again = definition_path(&first, &parser, &uri, 0);
+        assert_ne!(first_again, second_file);
+
+        first.cleanup_temp_files();
+        second.cleanup_temp_files();
+    }
+
+    #[test]
+    fn test_existing_directory_is_never_used_or_removed() {
+        let root = TestRoot::new("foreign");
+        let dir = root.docs_dir();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("service.md"), "not ours").unwrap();
+        let provider = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+
+        // No documentation served yet, so nothing was created and nothing may be removed.
+        provider.cleanup_temp_files();
+        assert!(dir.join("service.md").exists());
+
+        let parser = SystemdParser::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        parser.update_document(&uri, "[Service]\nType=simple\n");
+        let served = definition_path(&provider, &parser, &uri, 0);
+        assert_ne!(served.parent().unwrap(), dir);
+
+        provider.cleanup_temp_files();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("service.md")).unwrap(),
+            "not ours"
+        );
+        assert!(!served.exists());
     }
 
     #[test]
@@ -205,7 +414,8 @@ mod tests {
 
     #[test]
     fn test_get_definition_case_insensitive() {
-        let provider = SystemdDefinitionProvider::new();
+        let root = TestRoot::new("case");
+        let provider = SystemdDefinitionProvider::with_docs_dir(root.docs_dir());
         let parser = SystemdParser::new();
 
         // Test with different case variations
@@ -222,6 +432,7 @@ mod tests {
                 "Failed for section header: {section_header}"
             );
         }
+        provider.cleanup_temp_files();
     }
 
     #[test]

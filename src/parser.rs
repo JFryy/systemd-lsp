@@ -171,9 +171,12 @@ impl SystemdParser {
                         if let Some((next_line_num, next_line)) = lines.next() {
                             let next_line_trimmed = next_line.trim();
 
-                            if next_line_trimmed.is_empty()
-                                || next_line_trimmed.starts_with(['#', ';'])
-                            {
+                            // systemd skips comment lines inside a continuation, but a
+                            // blank line ends it.
+                            if next_line_trimmed.is_empty() {
+                                break;
+                            }
+                            if next_line_trimmed.starts_with(['#', ';']) {
                                 continue;
                             }
 
@@ -733,6 +736,21 @@ mod tests {
             .collect();
 
         assert_eq!(spans, [(1, 10, 21), (4, 2, 3)]);
+    }
+
+    #[test]
+    fn test_parse_multiline_directive_ends_at_blank_line() {
+        let parser = SystemdParser::new();
+        let content = "[Service]\nExecStart=/bin/echo a \\\n\nType=simple\n";
+
+        let parsed = parser.parse(content);
+        let service = &parsed.sections["Service"];
+
+        assert_eq!(service.directives.len(), 2);
+        assert_eq!(service.directives[0].value, "/bin/echo a");
+        assert_eq!(service.directives[0].end_line_number, 1);
+        assert_eq!(service.directives[1].key, "Type");
+        assert_eq!(service.directives[1].value, "simple");
     }
 
     #[test]
