@@ -58,13 +58,24 @@ impl SystemdDiagnostics {
     fn validate_section(&self, section: &SystemdSection, diagnostics: &mut Vec<Diagnostic>) {
         if !self.valid_sections.contains(section.name.as_str()) {
             let header_width = utf16_len(&section.name) + 2;
+            let message = match self
+                .valid_sections
+                .iter()
+                .find(|valid| valid.eq_ignore_ascii_case(&section.name))
+            {
+                Some(canonical) => format!(
+                    "Unknown section: [{}]. Did you mean [{canonical}]?",
+                    section.name
+                ),
+                None => format!("Unknown section: [{}]", section.name),
+            };
             for &(header_line, _) in &section.line_ranges {
                 diagnostics.push(Diagnostic {
                     range: Range::new(
                         Position::new(header_line, 0),
                         Position::new(header_line, header_width),
                     ),
-                    message: format!("Unknown section: [{}]", section.name),
+                    message: message.clone(),
                     severity: Some(DiagnosticSeverity::WARNING),
                     ..Diagnostic::default()
                 });
@@ -75,6 +86,16 @@ impl SystemdDiagnostics {
         if let Some(valid_directives) = self.section_directives.get(section.name.as_str()) {
             for directive in &section.directives {
                 if !valid_directives.contains(directive.key.as_str()) {
+                    let mut message = format!(
+                        "Unknown directive '{}' in [{}] section",
+                        directive.key, section.name
+                    );
+                    if let Some(canonical) = valid_directives
+                        .iter()
+                        .find(|valid| valid.eq_ignore_ascii_case(&directive.key))
+                    {
+                        message.push_str(&format!(". Did you mean '{canonical}'?"));
+                    }
                     diagnostics.push(Diagnostic {
                         range: Range::new(
                             Position::new(directive.line_number, directive.column_range.0),
@@ -82,10 +103,7 @@ impl SystemdDiagnostics {
                         ),
                         severity: Some(DiagnosticSeverity::WARNING),
                         source: Some(SystemdConstants::APP_NAME.to_string()),
-                        message: format!(
-                            "Unknown directive '{}' in [{}] section",
-                            directive.key, section.name
-                        ),
+                        message,
                         ..Diagnostic::default()
                     });
                 }
@@ -416,6 +434,78 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_section_specific_enum_values() {
+        let cases: [(&str, &str, &[&str]); 4] = [
+            ("Service", "ExitType", &["main", "cgroup"]),
+            ("Service", "OOMPolicy", &["continue", "stop", "kill"]),
+            ("Scope", "OOMPolicy", &["continue", "stop", "kill"]),
+            ("Unit", "CollectMode", &["inactive", "inactive-or-failed"]),
+        ];
+
+        for (section, key, values) in cases {
+            for value in values {
+                let unit = create_test_unit(vec![(section, vec![(key, value)])]);
+                let result = SystemdDiagnostics::new().diagnose(&unit);
+                assert!(
+                    result.is_empty(),
+                    "{key}={value} in [{section}] should be valid, got {result:?}"
+                );
+            }
+
+            let unit = create_test_unit(vec![(section, vec![(key, "bogus")])]);
+            let result = SystemdDiagnostics::new().diagnose(&unit);
+            assert_eq!(result.len(), 1, "[{section}] {key}=bogus");
+            assert_eq!(
+                result[0].message,
+                format!(
+                    "Invalid {key} value 'bogus'. Valid values: {}",
+                    values.join(", ")
+                )
+            );
+            assert_eq!(result[0].severity, Some(DiagnosticSeverity::ERROR));
+        }
+    }
+
+    #[test]
+    fn test_miscased_section_suggests_canonical_name() {
+        let unit = create_test_unit(vec![("service", vec![("ExecStart", "/bin/true")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0].message,
+            "Unknown section: [service]. Did you mean [Service]?"
+        );
+    }
+
+    #[test]
+    fn test_miscased_directive_suggests_canonical_name() {
+        let unit = create_test_unit(vec![("Service", vec![("execstart", "/bin/true")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0].message,
+            "Unknown directive 'execstart' in [Service] section. Did you mean 'ExecStart'?"
+        );
+    }
+
+    #[test]
+    fn test_directive_from_another_section_has_no_suggestion() {
+        let unit = create_test_unit(vec![("Unit", vec![("type", "simple")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0].message,
+            "Unknown directive 'type' in [Unit] section"
+        );
     }
 
     #[test]
