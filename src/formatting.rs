@@ -36,31 +36,51 @@ impl SystemdFormatter {
     pub fn format_range(&self, uri: &Uri, text: &str, range: Range) -> Vec<TextEdit> {
         debug!("Formatting range in document: {uri:?}");
 
-        let first = range.start.line;
+        let (start, end) = (range.start, range.end);
+        if (end.line, end.character) < (start.line, start.character) {
+            return vec![];
+        }
+        let first = start.line;
         // A selection ending at column 0 does not include that line.
-        let last = if range.end.character == 0 && range.end.line > first {
-            range.end.line - 1
+        let last = if end.character == 0 && end.line > first {
+            end.line - 1
         } else {
-            range.end.line
+            end.line
         };
 
-        text.lines()
-            .enumerate()
-            .map(|(index, line)| (lsp_u32(index), line))
-            .filter(|&(line_number, line)| {
-                (first..=last).contains(&line_number) && !line.trim().is_empty()
-            })
-            .filter_map(|(line_number, line)| {
-                let formatted = Self::format_line(line.trim());
-                (formatted != line).then(|| TextEdit {
+        let mut edits = Vec::new();
+        // Continuation state must be tracked from the top, even outside the selection.
+        let mut continued = false;
+        for (index, line) in text.lines().enumerate() {
+            let line_number = lsp_u32(index);
+            if line_number > last {
+                break;
+            }
+            let trimmed = line.trim();
+            let is_comment = trimmed.starts_with(['#', ';']);
+            let is_continuation = continued;
+            // systemd skips blank and comment lines inside a continuation.
+            if !(continued && (trimmed.is_empty() || is_comment)) {
+                continued = !is_comment && trimmed.ends_with('\\');
+            }
+
+            // Continuation payload is command or value text, so it is left as written.
+            if line_number < first || trimmed.is_empty() || is_continuation {
+                continue;
+            }
+
+            let formatted = Self::format_line(trimmed);
+            if formatted != line {
+                edits.push(TextEdit {
                     range: Range::new(
                         Position::new(line_number, 0),
                         Position::new(line_number, utf16_len(line)),
                     ),
                     new_text: formatted,
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        edits
     }
 
     /// Formats a single non-empty, already trimmed line.
@@ -211,14 +231,59 @@ mod tests {
         assert_eq!(edits.len(), 0);
     }
 
+    /// Applies whole-line edits, checking each one spans exactly its line's content.
     fn apply_edits(text: &str, edits: &[TextEdit]) -> String {
         let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
         for edit in edits {
-            assert_eq!(edit.range.start.line, edit.range.end.line);
+            let line = edit.range.start.line as usize;
+            assert_eq!(edit.range.end.line as usize, line);
             assert_eq!(edit.range.start.character, 0);
-            lines[edit.range.start.line as usize] = edit.new_text.clone();
+            assert_eq!(edit.range.end.character, utf16_len(&lines[line]));
+            lines[line] = edit.new_text.clone();
         }
         lines.join("\n") + "\n"
+    }
+
+    #[test]
+    fn test_format_range_leaves_continuation_lines_untouched() {
+        let formatter = SystemdFormatter::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        let input =
+            "[Service]\nExecStart = /bin/echo \\\n# note\n\n    'a = b' \\\n    c\nType = simple\n";
+        let range = Range::new(Position::new(0, 0), Position::new(6, 13));
+
+        let edits = formatter.format_range(&uri, input, range);
+
+        assert_eq!(
+            apply_edits(input, &edits),
+            "[Service]\nExecStart=/bin/echo \\\n# note\n\n    'a = b' \\\n    c\nType=simple\n"
+        );
+    }
+
+    #[test]
+    fn test_format_range_reversed_range_has_no_edits() {
+        let formatter = SystemdFormatter::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        let input = "[Service]\nType = simple\n";
+        let range = Range::new(Position::new(1, 10), Position::new(1, 4));
+
+        assert!(formatter.format_range(&uri, input, range).is_empty());
+    }
+
+    #[test]
+    fn test_format_range_crlf_and_past_end() {
+        let formatter = SystemdFormatter::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        let input = "[Service]\r\nType = simple\r\nRestart = always";
+        let range = Range::new(Position::new(1, 0), Position::new(9, 0));
+
+        let edits = formatter.format_range(&uri, input, range);
+
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].range.end, Position::new(1, 13));
+        assert_eq!(edits[0].new_text, "Type=simple");
+        assert_eq!(edits[1].range.end, Position::new(2, 16));
+        assert_eq!(edits[1].new_text, "Restart=always");
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use log::debug;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use tower_lsp_server::ls_types::{GotoDefinitionResponse, Location, Position, Range, Uri};
 
 use crate::constants::SystemdConstants;
@@ -9,7 +11,10 @@ use crate::parser::SystemdParser;
 /// stable file per section, so editor tabs and back-navigation keep their content.
 #[derive(Debug)]
 pub struct SystemdDefinitionProvider {
-    docs_dir: Option<PathBuf>,
+    /// Preferred directory name; the directory actually used is claimed on first request.
+    preferred_dir: Option<PathBuf>,
+    /// Directory this instance created, if any. Only this one is written to or removed.
+    owned_dir: OnceLock<Option<PathBuf>>,
 }
 
 impl Default for SystemdDefinitionProvider {
@@ -21,21 +26,60 @@ impl Default for SystemdDefinitionProvider {
 impl SystemdDefinitionProvider {
     pub fn new() -> Self {
         // Canonicalized so the returned file URIs match what editors resolve (e.g. /var vs /private/var).
-        let docs_dir = match std::env::temp_dir().canonicalize() {
+        let preferred_dir = match std::env::temp_dir().canonicalize() {
             Ok(temp_dir) => Some(temp_dir.join(format!("systemd-lsp-{}", std::process::id()))),
             Err(e) => {
                 debug!("Failed to get temp directory: {e}");
                 None
             }
         };
-        Self { docs_dir }
+        Self {
+            preferred_dir,
+            owned_dir: OnceLock::new(),
+        }
     }
 
     #[cfg(test)]
     fn with_docs_dir(docs_dir: PathBuf) -> Self {
         Self {
-            docs_dir: Some(docs_dir),
+            preferred_dir: Some(docs_dir),
+            owned_dir: OnceLock::new(),
         }
+    }
+
+    fn docs_dir(&self) -> Option<&Path> {
+        self.owned_dir
+            .get_or_init(|| self.preferred_dir.as_deref().and_then(Self::claim_dir))
+            .as_deref()
+    }
+
+    /// Creates a fresh private directory at `preferred` or a numbered variant of it.
+    /// Never reuses an existing directory, so files we write and later delete are our own.
+    fn claim_dir(preferred: &Path) -> Option<PathBuf> {
+        for attempt in 0..16 {
+            let candidate = if attempt == 0 {
+                preferred.to_path_buf()
+            } else {
+                let mut name = preferred.as_os_str().to_owned();
+                name.push(format!("-{attempt}"));
+                PathBuf::from(name)
+            };
+
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+
+            match builder.create(&candidate) {
+                Ok(()) => return Some(candidate),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    debug!("Failed to create {candidate:?}: {e}");
+                    return None;
+                }
+            }
+        }
+        debug!("No free documentation directory near {preferred:?}");
+        None
     }
 
     pub fn get_definition(
@@ -87,12 +131,11 @@ impl SystemdDefinitionProvider {
         };
         let content = docs[section];
 
-        let docs_dir = self.docs_dir.as_ref()?;
-        let doc_file = docs_dir.join(format!("{}.md", section.to_lowercase()));
+        let doc_file = self
+            .docs_dir()?
+            .join(format!("{}.md", section.to_lowercase()));
         if std::fs::read_to_string(&doc_file).ok().as_deref() != Some(content) {
-            if let Err(e) =
-                std::fs::create_dir_all(docs_dir).and_then(|()| std::fs::write(&doc_file, content))
-            {
+            if let Err(e) = std::fs::write(&doc_file, content) {
                 debug!("Failed to write {section} documentation: {e}");
                 return None;
             }
@@ -111,9 +154,9 @@ impl SystemdDefinitionProvider {
         SystemdConstants::section_documentation_for(section_key)
     }
 
-    /// Removes this process's documentation directory.
+    /// Removes the documentation directory this instance created, if any.
     pub fn cleanup_temp_files(&self) {
-        if let Some(docs_dir) = self.docs_dir.as_ref().filter(|dir| dir.exists()) {
+        if let Some(Some(docs_dir)) = self.owned_dir.get() {
             match std::fs::remove_dir_all(docs_dir) {
                 Ok(()) => debug!("Cleaned up {docs_dir:?}"),
                 Err(e) => debug!("Failed to remove {docs_dir:?}: {e}"),
@@ -170,7 +213,14 @@ mod tests {
             panic!("expected a scalar location, got {result:?}");
         };
         let path = location.uri.to_file_path().unwrap();
-        assert!(path.ends_with(format!("systemd-lsp-{}/unit.md", std::process::id())));
+        assert_eq!(path.file_name().unwrap(), "unit.md");
+        let dir_name = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
+        assert!(dir_name.starts_with(&format!("systemd-lsp-{}", std::process::id())));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             SystemdConstants::section_documentation()["Unit"]
@@ -197,7 +247,9 @@ mod tests {
             .canonicalize()
             .unwrap()
             .join(format!("systemd-lsp-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        for stale in [dir.clone(), PathBuf::from(format!("{}-1", dir.display()))] {
+            let _ = std::fs::remove_dir_all(stale);
+        }
         dir
     }
 
@@ -225,24 +277,53 @@ mod tests {
     }
 
     #[test]
-    fn test_cleanup_leaves_other_instances_files() {
-        let first_dir = test_docs_dir("first");
-        let second_dir = test_docs_dir("second");
-        let first = SystemdDefinitionProvider::with_docs_dir(first_dir.clone());
-        let second = SystemdDefinitionProvider::with_docs_dir(second_dir.clone());
+    fn test_instances_never_share_or_delete_each_others_dirs() {
+        let dir = test_docs_dir("shared");
+        let first = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let second = SystemdDefinitionProvider::with_docs_dir(dir.clone());
         let parser = SystemdParser::new();
         let uri = "file:///test.service".parse::<Uri>().unwrap();
         parser.update_document(&uri, "[Service]\nType=simple\n");
 
         let first_file = definition_path(&first, &parser, &uri, 0);
         let second_file = definition_path(&second, &parser, &uri, 0);
-        assert_ne!(first_file, second_file);
+        assert_eq!(first_file, dir.join("service.md"));
+        assert_eq!(
+            second_file,
+            PathBuf::from(format!("{}-1", dir.display())).join("service.md")
+        );
 
         first.cleanup_temp_files();
-
-        assert!(!first_dir.exists());
+        assert!(!dir.exists());
         assert!(second_file.exists());
         second.cleanup_temp_files();
+        assert!(!second_file.exists());
+    }
+
+    #[test]
+    fn test_existing_directory_is_never_used_or_removed() {
+        let dir = test_docs_dir("foreign");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("service.md"), "not ours").unwrap();
+        let provider = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+
+        // No documentation served yet, so nothing was created and nothing may be removed.
+        provider.cleanup_temp_files();
+        assert!(dir.join("service.md").exists());
+
+        let parser = SystemdParser::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        parser.update_document(&uri, "[Service]\nType=simple\n");
+        let served = definition_path(&provider, &parser, &uri, 0);
+        assert_ne!(served.parent().unwrap(), dir);
+
+        provider.cleanup_temp_files();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("service.md")).unwrap(),
+            "not ours"
+        );
+        assert!(!served.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -497,14 +497,15 @@ mod tests {
 
     #[test]
     fn test_directive_from_another_section_has_no_suggestion() {
-        let unit = create_test_unit(vec![("Unit", vec![("type", "simple")])]);
+        // Restart= is a known global value key, but not a [Unit] directive.
+        let unit = create_test_unit(vec![("Unit", vec![("restart", "always")])]);
 
         let result = SystemdDiagnostics::new().diagnose(&unit);
 
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0].message,
-            "Unknown directive 'type' in [Unit] section"
+            "Unknown directive 'restart' in [Unit] section"
         );
     }
 
