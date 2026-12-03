@@ -48,6 +48,19 @@ impl SystemdDefinitionProvider {
         }
     }
 
+    #[cfg(unix)]
+    fn private_dir_builder() -> std::fs::DirBuilder {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    }
+
+    #[cfg(not(unix))]
+    fn private_dir_builder() -> std::fs::DirBuilder {
+        std::fs::DirBuilder::new()
+    }
+
     /// Creates a fresh private directory at `preferred` or a numbered variant of it.
     /// Never reuses an existing directory, so files we write and later delete are our own.
     fn claim_dir(preferred: &Path) -> Option<PathBuf> {
@@ -60,11 +73,7 @@ impl SystemdDefinitionProvider {
                 PathBuf::from(name)
             };
 
-            let mut builder = std::fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-
-            match builder.create(&candidate) {
+            match Self::private_dir_builder().create(&candidate) {
                 Ok(()) => return Some(candidate),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 Err(e) => {
