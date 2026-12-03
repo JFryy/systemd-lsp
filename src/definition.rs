@@ -18,6 +18,29 @@ pub struct SystemdDefinitionProvider {
     owned_dir: Mutex<Option<PathBuf>>,
 }
 
+/// The temp directory, canonicalized so returned file URIs match what editors resolve
+/// (e.g. /private/var on macOS).
+fn canonical_temp_dir() -> std::io::Result<PathBuf> {
+    std::env::temp_dir()
+        .canonicalize()
+        .map(strip_verbatim_prefix)
+}
+
+/// Removes the Windows `\\?\` prefix that `canonicalize` adds, which does not survive
+/// conversion to a file URI. Other paths are returned unchanged.
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(local) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(local)
+    } else {
+        path
+    }
+}
+
 impl Default for SystemdDefinitionProvider {
     fn default() -> Self {
         Self::new()
@@ -26,8 +49,7 @@ impl Default for SystemdDefinitionProvider {
 
 impl SystemdDefinitionProvider {
     pub fn new() -> Self {
-        // Canonicalized so the returned file URIs match what editors resolve (e.g. /var vs /private/var).
-        let preferred_dir = match std::env::temp_dir().canonicalize() {
+        let preferred_dir = match canonical_temp_dir() {
             Ok(temp_dir) => Some(temp_dir.join(format!("systemd-lsp-{}", std::process::id()))),
             Err(e) => {
                 debug!("Failed to get temp directory: {e}");
@@ -229,6 +251,11 @@ mod tests {
         let Some(GotoDefinitionResponse::Scalar(location)) = result else {
             panic!("expected a scalar location, got {result:?}");
         };
+        let uri_text = location.uri.to_string();
+        assert!(
+            !uri_text.contains('?'),
+            "file URI must not carry a verbatim path prefix: {uri_text}"
+        );
         let path = location.uri.to_file_path().unwrap();
         assert_eq!(path.file_name().unwrap(), "unit.md");
         let dir_name = path
@@ -243,6 +270,21 @@ mod tests {
             SystemdConstants::section_documentation()["Unit"]
         );
         provider.cleanup_temp_files();
+    }
+
+    #[test]
+    fn test_strip_verbatim_prefix() {
+        for (input, expected) in [
+            (r"\\?\C:\Users\me\Temp", r"C:\Users\me\Temp"),
+            (r"\\?\UNC\server\share\Temp", r"\\server\share\Temp"),
+            (r"C:\Users\me\Temp", r"C:\Users\me\Temp"),
+            ("/private/var/folders/tmp", "/private/var/folders/tmp"),
+        ] {
+            assert_eq!(
+                strip_verbatim_prefix(PathBuf::from(input)),
+                PathBuf::from(expected)
+            );
+        }
     }
 
     fn definition_path(
@@ -269,7 +311,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            let root = canonical_temp_dir().unwrap().join(format!(
                 "systemd-lsp-test-{}-{name}-{nanos}",
                 std::process::id()
             ));
