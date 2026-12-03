@@ -71,8 +71,9 @@ impl SystemdFormatter {
 
             let formatted = Self::format_line(trimmed);
             // Trimming whitespace after a trailing backslash would join the next line.
-            let creates_continuation =
-                ends_with_line_continuation(&formatted) && !ends_with_line_continuation(line);
+            let creates_continuation = !is_comment
+                && ends_with_line_continuation(&formatted)
+                && !ends_with_line_continuation(line);
             if formatted != line && !creates_continuation {
                 edits.push(TextEdit {
                     range: Range::new(
