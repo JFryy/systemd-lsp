@@ -34,6 +34,19 @@ jobs:
     - name: Run tests and build
       run: make build
 
+  windows:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy
+    - uses: Swatinem/rust-cache@v2
+    - name: Clippy
+      run: cargo clippy --all-targets --locked -- -D warnings
+    - name: Run tests
+      run: cargo test --locked
+
   section-coverage:
     runs-on: ubuntu-latest
     steps:
