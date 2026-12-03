@@ -1,7 +1,7 @@
 use log::debug;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 use tower_lsp_server::ls_types::{GotoDefinitionResponse, Location, Position, Range, Uri};
 
 use crate::constants::SystemdConstants;
@@ -13,8 +13,9 @@ use crate::parser::SystemdParser;
 pub struct SystemdDefinitionProvider {
     /// Preferred directory name; the directory actually used is claimed on first request.
     preferred_dir: Option<PathBuf>,
-    /// Directory this instance created, if any. Only this one is written to or removed.
-    owned_dir: OnceLock<Option<PathBuf>>,
+    /// Directory this instance created and still owns. Only this one is written to or
+    /// removed; cleanup releases it, and a later request claims a fresh one.
+    owned_dir: Mutex<Option<PathBuf>>,
 }
 
 impl Default for SystemdDefinitionProvider {
@@ -35,7 +36,7 @@ impl SystemdDefinitionProvider {
         };
         Self {
             preferred_dir,
-            owned_dir: OnceLock::new(),
+            owned_dir: Mutex::new(None),
         }
     }
 
@@ -43,14 +44,8 @@ impl SystemdDefinitionProvider {
     fn with_docs_dir(docs_dir: PathBuf) -> Self {
         Self {
             preferred_dir: Some(docs_dir),
-            owned_dir: OnceLock::new(),
+            owned_dir: Mutex::new(None),
         }
-    }
-
-    fn docs_dir(&self) -> Option<&Path> {
-        self.owned_dir
-            .get_or_init(|| self.preferred_dir.as_deref().and_then(Self::claim_dir))
-            .as_deref()
     }
 
     /// Creates a fresh private directory at `preferred` or a numbered variant of it.
@@ -131,8 +126,16 @@ impl SystemdDefinitionProvider {
         };
         let content = docs[section];
 
-        let doc_file = self
-            .docs_dir()?
+        // Held through the write so cleanup cannot remove the directory mid-request.
+        let mut owned_dir = self
+            .owned_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if owned_dir.is_none() {
+            *owned_dir = Self::claim_dir(self.preferred_dir.as_deref()?);
+        }
+        let doc_file = owned_dir
+            .as_deref()?
             .join(format!("{}.md", section.to_lowercase()));
         if std::fs::read_to_string(&doc_file).ok().as_deref() != Some(content) {
             if let Err(e) = std::fs::write(&doc_file, content) {
@@ -156,8 +159,13 @@ impl SystemdDefinitionProvider {
 
     /// Removes the documentation directory this instance created, if any.
     pub fn cleanup_temp_files(&self) {
-        if let Some(Some(docs_dir)) = self.owned_dir.get() {
-            match std::fs::remove_dir_all(docs_dir) {
+        let owned_dir = self
+            .owned_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(docs_dir) = owned_dir {
+            match std::fs::remove_dir_all(&docs_dir) {
                 Ok(()) => debug!("Cleaned up {docs_dir:?}"),
                 Err(e) => debug!("Failed to remove {docs_dir:?}: {e}"),
             }
@@ -242,20 +250,39 @@ mod tests {
         }
     }
 
-    fn test_docs_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("systemd-lsp-test-{}-{name}", std::process::id()));
-        for stale in [dir.clone(), PathBuf::from(format!("{}-1", dir.display()))] {
-            let _ = std::fs::remove_dir_all(stale);
+    /// A fresh directory created by the test and removed on drop; providers under test
+    /// claim directories inside it, so tests never touch paths they did not create.
+    struct TestRoot(PathBuf);
+
+    impl TestRoot {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "systemd-lsp-test-{}-{name}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
         }
-        dir
+
+        fn docs_dir(&self) -> PathBuf {
+            self.0.join("docs")
+        }
+    }
+
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
     fn test_each_section_gets_its_own_stable_file() {
-        let dir = test_docs_dir("stable");
+        let root = TestRoot::new("stable");
+        let dir = root.docs_dir();
         let provider = SystemdDefinitionProvider::with_docs_dir(dir.clone());
         let parser = SystemdParser::new();
         let uri = "file:///test.service".parse::<Uri>().unwrap();
@@ -278,7 +305,8 @@ mod tests {
 
     #[test]
     fn test_instances_never_share_or_delete_each_others_dirs() {
-        let dir = test_docs_dir("shared");
+        let root = TestRoot::new("shared");
+        let dir = root.docs_dir();
         let first = SystemdDefinitionProvider::with_docs_dir(dir.clone());
         let second = SystemdDefinitionProvider::with_docs_dir(dir.clone());
         let parser = SystemdParser::new();
@@ -301,8 +329,39 @@ mod tests {
     }
 
     #[test]
+    fn test_cleanup_releases_the_directory() {
+        let root = TestRoot::new("reclaim");
+        let dir = root.docs_dir();
+        let first = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let second = SystemdDefinitionProvider::with_docs_dir(dir.clone());
+        let parser = SystemdParser::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        parser.update_document(&uri, "[Service]\nType=simple\n");
+
+        assert_eq!(
+            definition_path(&first, &parser, &uri, 0),
+            dir.join("service.md")
+        );
+        first.cleanup_temp_files();
+
+        // The same path is now legitimately claimed by another instance.
+        let second_file = definition_path(&second, &parser, &uri, 0);
+        assert_eq!(second_file, dir.join("service.md"));
+
+        first.cleanup_temp_files();
+        assert!(second_file.exists());
+
+        let first_again = definition_path(&first, &parser, &uri, 0);
+        assert_ne!(first_again, second_file);
+
+        first.cleanup_temp_files();
+        second.cleanup_temp_files();
+    }
+
+    #[test]
     fn test_existing_directory_is_never_used_or_removed() {
-        let dir = test_docs_dir("foreign");
+        let root = TestRoot::new("foreign");
+        let dir = root.docs_dir();
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("service.md"), "not ours").unwrap();
         let provider = SystemdDefinitionProvider::with_docs_dir(dir.clone());
@@ -323,7 +382,6 @@ mod tests {
             "not ours"
         );
         assert!(!served.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -356,8 +414,8 @@ mod tests {
 
     #[test]
     fn test_get_definition_case_insensitive() {
-        let dir = test_docs_dir("case");
-        let provider = SystemdDefinitionProvider::with_docs_dir(dir);
+        let root = TestRoot::new("case");
+        let provider = SystemdDefinitionProvider::with_docs_dir(root.docs_dir());
         let parser = SystemdParser::new();
 
         // Test with different case variations

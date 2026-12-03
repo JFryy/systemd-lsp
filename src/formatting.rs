@@ -59,9 +59,9 @@ impl SystemdFormatter {
             let trimmed = line.trim();
             let is_comment = trimmed.starts_with(['#', ';']);
             let is_continuation = continued;
-            // systemd skips blank and comment lines inside a continuation.
-            if !(continued && (trimmed.is_empty() || is_comment)) {
-                continued = !is_comment && trimmed.ends_with('\\');
+            // As in systemd, comment lines are skipped and a blank line ends a continuation.
+            if !is_comment {
+                continued = ends_with_line_continuation(line);
             }
 
             // Continuation payload is command or value text, so it is left as written.
@@ -70,7 +70,10 @@ impl SystemdFormatter {
             }
 
             let formatted = Self::format_line(trimmed);
-            if formatted != line {
+            // Trimming whitespace after a trailing backslash would join the next line.
+            let creates_continuation =
+                ends_with_line_continuation(&formatted) && !ends_with_line_continuation(line);
+            if formatted != line && !creates_continuation {
                 edits.push(TextEdit {
                     range: Range::new(
                         Position::new(line_number, 0),
@@ -141,6 +144,11 @@ impl SystemdFormatter {
 
         formatted
     }
+}
+
+/// True when `text` ends in an odd run of backslashes, which systemd treats as a line continuation.
+fn ends_with_line_continuation(text: &str) -> bool {
+    text.chars().rev().take_while(|&ch| ch == '\\').count() % 2 == 1
 }
 
 #[cfg(test)]
@@ -249,14 +257,31 @@ mod tests {
         let formatter = SystemdFormatter::new();
         let uri = "file:///test.service".parse::<Uri>().unwrap();
         let input =
-            "[Service]\nExecStart = /bin/echo \\\n# note\n\n    'a = b' \\\n    c\nType = simple\n";
-        let range = Range::new(Position::new(0, 0), Position::new(6, 13));
+            "[Service]\nExecStart = /bin/echo \\\n# note\n    'a = b' \\\n    c\nType = simple\n";
+        let range = Range::new(Position::new(0, 0), Position::new(5, 13));
 
         let edits = formatter.format_range(&uri, input, range);
 
         assert_eq!(
             apply_edits(input, &edits),
-            "[Service]\nExecStart=/bin/echo \\\n# note\n\n    'a = b' \\\n    c\nType=simple\n"
+            "[Service]\nExecStart=/bin/echo \\\n# note\n    'a = b' \\\n    c\nType=simple\n"
+        );
+    }
+
+    #[test]
+    fn test_format_range_continuation_rules() {
+        let formatter = SystemdFormatter::new();
+        let uri = "file:///test.service".parse::<Uri>().unwrap();
+        // Line 1 ends in an escaped backslash (even run) so line 2 is a directive; line 3
+        // has spaces after its backslash, which systemd does not treat as a continuation.
+        let input = "[Service]\nEnvironment = A=\\\\\nType = simple\nExecStart = /bin/echo \\  \nRestart = always\nExecStop = /bin/x \\\n\nUser = nobody\n";
+        let range = Range::new(Position::new(0, 0), Position::new(7, 14));
+
+        let edits = formatter.format_range(&uri, input, range);
+
+        assert_eq!(
+            apply_edits(input, &edits),
+            "[Service]\nEnvironment=A=\\\\\nType=simple\nExecStart = /bin/echo \\  \nRestart=always\nExecStop=/bin/x \\\n\nUser=nobody\n"
         );
     }
 
