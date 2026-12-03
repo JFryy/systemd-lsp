@@ -401,7 +401,8 @@ This key can be listed multiple times.
 ### NoNewPrivileges=
 
 If enabled, this disables the container processes from gaining additional privileges via things like
-setuid and file capabilities.
+setuid and file capabilities. If unset, Podman uses the `no_new_privileges` value from
+`containers.conf`, which defaults to `false`. An explicit `true` or `false` overrides that value.
 
 ### Notify=
 
@@ -454,7 +455,7 @@ If the IP is set to 0.0.0.0 or not set at all, the port is bound on all IPv4 add
 the host; use \[::\] for IPv6.
 
 Note that not listing a host port means that Podman automatically selects one, and it
-may be different for each invocation of service. This makes that a less useful option. The
+may be different for each invocation of service. This makes it a less useful option. The
 allocated port can be found with the `podman port` command.
 
 This key can be listed multiple times.
@@ -619,7 +620,7 @@ This key can be listed multiple times.
 
 ### Ulimit=
 
-Ulimit options. Sets the ulimits values inside of the container.
+Ulimit options. Sets the ulimit values inside the container.
 
 This key can be listed multiple times.
 

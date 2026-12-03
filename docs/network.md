@@ -10,7 +10,7 @@ the generated service file is `$NAME-network.service`. The `NetworkName` option 
 overriding this default name with a user-provided one.
 
 In order to update the network parameters you will first need to manually remove the podman network and then restart the service.
-Set `NetworkDeleteOnStop=true` to override the behavior and delete the network when the device is stopped.
+Set `NetworkDeleteOnStop=true` to override the behavior and delete the network when the service is stopped.
 
 Using network units allows containers to depend on networks being automatically pre-created. This is
 particularly interesting when using special options to control network creation, as Podman otherwise creates networks with the default options.
@@ -85,7 +85,7 @@ This is equivalent to the Podman `--ipam-driver` option
 
 ### IPRange=
 
-Allocate container IP from a range. The range must be a either a complete subnet in CIDR notation or be
+Allocate container IP from a range. The range must be either a complete subnet in CIDR notation or be
 in the `<startIP>-<endIP>` syntax which allows for a more flexible range compared to the CIDR subnet.
 The ip-range option must be used with a subnet option.
 
@@ -115,7 +115,7 @@ When set to `true` the network is deleted when the service is stopped
 The (optional) name of the Podman network.
 If this is not specified, the default value is the same name as the unit, but with a `systemd-` prefix,
 i.e. a `$name.network` file creates a `systemd-$name` Podman network to avoid
-conflicts with user-managed network.
+conflicts with user-managed networks.
 
 ### Options=
 
@@ -128,7 +128,7 @@ This is equivalent to the Podman `--opt` option
 This key contains a list of arguments passed directly to the end of the `podman network create` command
 in the generated file (right before the name of the network in the command line). It can be used to
 access Podman features otherwise unsupported by the generator. Since the generator is unaware
-of what unexpected interactions can be caused by these arguments, is not recommended to use
+of what unexpected interactions can be caused by these arguments, it is not recommended to use
 this option.
 
 The format of this is a space separated list of arguments, which can optionally be individually

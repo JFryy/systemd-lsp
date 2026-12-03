@@ -201,14 +201,14 @@ the `File=` key or to that of the Quadlet `.build` unit file, respectively. This
 resolve relative paths.
 
 When using one of the special keys ( `file` or `unit`), the `WorkingDirectory` field of the `Service`
-group of the Systemd service unit will also be set to accordingly. Alternatively, users can
+group of the systemd service unit will also be set accordingly. Alternatively, users can
 explicitly set the `WorkingDirectory` field of the `Service` group in the `.build` file. Please note
 that if the `WorkingDirectory` field of the `Service` group is set by the user, Quadlet will not
 overwrite it even if `SetWorkingDirectory` is set to `file` or `unit`.
 
 By providing a URL to `SetWorkingDirectory=` you can instruct `podman build` to clone a Git
 repository or download an archive file extracted to a temporary location by `podman build` as build
-context. Note that in this case, the `WorkingDirectory` of the Systemd service unit is left
+context. Note that in this case, the `WorkingDirectory` of the systemd service unit is left
 untouched by Quadlet.
 
 Note that providing context directory is mandatory for a `.build` file, unless a `File=` key has
@@ -235,15 +235,16 @@ This is equivalent to the `--variant` option of `podman build`.
 
 ### Volume=
 
-Mount a volume to containers when executing RUN instructions during the build. This is equivalent to
-the `--volume` option of `podman build`, and generally has the form
-`[[SOURCE-VOLUME|HOST-DIR:]CONTAINER-DIR[:OPTIONS]]`.
+Mount a host directory into containers when executing RUN instructions during the build. This is equivalent to
+the `--volume` option of `podman build`, and has the form
+`HOST-DIR:CONTAINER-DIR[:OPTIONS]`.
 
-If `SOURCE-VOLUME` starts with `.`, Quadlet resolves the path relative to the location of the unit file.
+If `HOST-DIR` starts with `.`, Quadlet resolves the path relative to the location of the unit file.
 
-Special case:
-
-- If `SOURCE-VOLUME` ends with `.volume`, Quadlet will look for the corresponding `.volume` Quadlet unit. If found, Quadlet will use the name of the Volume set in the Unit, otherwise, `systemd-$name` is used. The generated systemd service contains a dependency on the service unit generated for that `.volume` unit, or on `$name-volume.service` if the `.volume` unit is not found. Note: the corresponding `.volume` file must exist.
+Note: `podman build --volume` only supports host directory bind mounts.
+Quadlet still resolves `.volume` references to named volumes, but those
+are not valid for `podman build` and the build will fail. Use a host
+directory path instead.
 
 This key can be listed multiple times.
 

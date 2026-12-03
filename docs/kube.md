@@ -87,7 +87,7 @@ This key can be listed multiple times.
 This key contains a list of arguments passed directly to the end of the `podman kube play` command
 in the generated file (right before the path to the yaml file in the command line). It can be used to
 access Podman features otherwise unsupported by the generator. Since the generator is unaware
-of what unexpected interactions can be caused by these arguments, is not recommended to use
+of what unexpected interactions can be caused by these arguments, it is not recommended to use
 this option.
 
 The format of this is a space separated list of arguments, which can optionally be individually
@@ -122,7 +122,7 @@ Note, the name should not include the `.service` file extension
 
 ### SetWorkingDirectory=
 
-Set the `WorkingDirectory` field of the `Service` group of the Systemd service unit file.
+Set the `WorkingDirectory` field of the `Service` group of the systemd service unit file.
 Used to allow `podman kube play` to correctly resolve relative paths.
 Supported values are `yaml` and `unit` to set the working directory to that of the YAML or Quadlet Unit file respectively.
 
@@ -132,7 +132,7 @@ Quadlet will not set it even if `SetWorkingDirectory` is set
 
 Special case:
 
-- If multiple `Yaml` path are provided only `unit` is supported.
+- If multiple `Yaml` paths are provided only `unit` is supported.
 
 ### UserNS=
 

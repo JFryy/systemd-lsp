@@ -127,7 +127,7 @@ This key can be listed multiple times.
 
 This key contains a list of arguments passed directly to the end of the `podman pod create` command
 in the generated file. It can be used to access Podman features otherwise unsupported by the generator. Since the generator is unaware
-of what unexpected interactions can be caused by these arguments, is not recommended to use
+of what unexpected interactions can be caused by these arguments, it is not recommended to use
 this option.
 
 The format of this is a space separated list of arguments, which can optionally be individually
@@ -157,7 +157,7 @@ If the IP is set to 0.0.0.0 or not set at all, the port is bound on all IPv4 add
 the host; use \[::\] for IPv6.
 
 Note that not listing a host port means that Podman automatically selects one, and it
-may be different for each invocation of service. This makes that a less useful option. The
+may be different for each invocation of service. This makes it a less useful option. The
 allocated port can be found with the `podman port` command.
 
 When using `host` networking via `Network=host`, the `PublishPort=` option cannot be used.
