@@ -16,6 +16,12 @@ macro_rules! cached {
     }};
 }
 
+pub(crate) fn is_boolean_value(value: &str) -> bool {
+    BOOLEAN_VALUES
+        .iter()
+        .any(|candidate| value.eq_ignore_ascii_case(candidate))
+}
+
 impl SystemdConstants {
     pub fn valid_sections() -> &'static [&'static str] {
         cached!(Vec<&'static str>, || include_str!("../docs/sections.txt")
@@ -421,6 +427,39 @@ impl SystemdConstants {
     }
 
     pub const APP_NAME: &'static str = "systemdls";
+
+    pub(crate) fn is_boolean_directive(section: &str, key: &str) -> bool {
+        matches!(
+            (section, key),
+            ("Socket", "Accept")
+                | ("Timer", "Persistent")
+                | (
+                    _,
+                    "NoNewPrivileges"
+                        | "PrivateDevices"
+                        | "PrivateNetwork"
+                        | "PrivateUsers"
+                        | "PrivateMounts"
+                        | "ProtectKernelTunables"
+                        | "ProtectKernelModules"
+                        | "ProtectKernelLogs"
+                        | "ProtectControlGroups"
+                        | "RestrictRealtime"
+                        | "RestrictSUIDSGID"
+                        | "RemoveIPC"
+                        | "DynamicUser"
+                        | "MountAPIVFS"
+                        | "LockPersonality"
+                        | "MemoryDenyWriteExecute"
+                        | "ProtectHostname"
+                        | "ProtectClock"
+                        | "PrivatePIDs"
+                        | "PrivateTmp"
+                        | "ProtectSystem"
+                        | "ProtectHome"
+                )
+        )
+    }
 }
 
 fn find_key_ignore_case<V>(map: &HashMap<&'static str, V>, name: &str) -> Option<&'static str> {
