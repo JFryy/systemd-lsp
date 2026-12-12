@@ -1,4 +1,4 @@
-use crate::constants::SystemdConstants;
+use crate::constants::{is_boolean_value, SystemdConstants};
 use crate::parser::{utf16_len, SystemdDirective, SystemdSection, SystemdUnit};
 use dashmap::DashMap;
 use log::{debug, trace};
@@ -144,7 +144,12 @@ impl SystemdDiagnostics {
                 "StandardOutput" | "StandardError" => {
                     values.iter().any(|&v| value == v || value.starts_with(v))
                 }
-                _ => values.contains(&value),
+                _ => {
+                    values.contains(&value)
+                        || (values.contains(&"true")
+                            && values.contains(&"false")
+                            && is_boolean_value(value))
+                }
             };
 
             if !is_valid {
@@ -507,6 +512,74 @@ mod tests {
             result[0].message,
             "Unknown directive 'restart' in [Unit] section"
         );
+    }
+    #[test]
+    fn test_boolean_values_are_case_insensitive() {
+        for (key, value) in [
+            ("NoNewPrivileges", "YES"),
+            ("NoNewPrivileges", "ON"),
+            ("NoNewPrivileges", "True"),
+            ("PrivateTmp", "YES"),
+            ("PrivateTmp", "ON"),
+            ("PrivateTmp", "True"),
+            ("NoNewPrivileges", "YeS"),
+            ("PrivateTmp", "TrUe"),
+            ("ProtectHome", "ON"),
+        ] {
+            let unit = create_test_unit(vec![("Service", vec![(key, value)])]);
+
+            let result = SystemdDiagnostics::new().diagnose(&unit);
+
+            assert!(
+                result.is_empty(),
+                "{key}={value} should be valid, got {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_invalid_boolean_value_is_rejected() {
+        let unit = create_test_unit(vec![("Service", vec![("NoNewPrivileges", "maybe")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn test_boolean_value_is_not_valid_for_enum() {
+        let unit = create_test_unit(vec![("Service", vec![("KillMode", "YES")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn test_boolean_value_is_not_valid_for_restart_enum() {
+        let unit = create_test_unit(vec![("Service", vec![("Restart", "YES")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn test_socket_accept_boolean_is_case_insensitive() {
+        let unit = create_test_unit(vec![("Socket", vec![("Accept", "YES")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert!(result.is_empty(), "Got {result:?}");
+    }
+
+    #[test]
+    fn test_timer_persistent_boolean_is_case_insensitive() {
+        let unit = create_test_unit(vec![("Timer", vec![("Persistent", "ON")])]);
+
+        let result = SystemdDiagnostics::new().diagnose(&unit);
+
+        assert!(result.is_empty(), "Got {result:?}");
     }
 
     #[test]
