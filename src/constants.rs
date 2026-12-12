@@ -427,39 +427,6 @@ impl SystemdConstants {
     }
 
     pub const APP_NAME: &'static str = "systemdls";
-
-    pub(crate) fn is_boolean_directive(section: &str, key: &str) -> bool {
-        matches!(
-            (section, key),
-            ("Socket", "Accept")
-                | ("Timer", "Persistent")
-                | (
-                    _,
-                    "NoNewPrivileges"
-                        | "PrivateDevices"
-                        | "PrivateNetwork"
-                        | "PrivateUsers"
-                        | "PrivateMounts"
-                        | "ProtectKernelTunables"
-                        | "ProtectKernelModules"
-                        | "ProtectKernelLogs"
-                        | "ProtectControlGroups"
-                        | "RestrictRealtime"
-                        | "RestrictSUIDSGID"
-                        | "RemoveIPC"
-                        | "DynamicUser"
-                        | "MountAPIVFS"
-                        | "LockPersonality"
-                        | "MemoryDenyWriteExecute"
-                        | "ProtectHostname"
-                        | "ProtectClock"
-                        | "PrivatePIDs"
-                        | "PrivateTmp"
-                        | "ProtectSystem"
-                        | "ProtectHome"
-                )
-        )
-    }
 }
 
 fn find_key_ignore_case<V>(map: &HashMap<&'static str, V>, name: &str) -> Option<&'static str> {

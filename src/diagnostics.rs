@@ -146,7 +146,8 @@ impl SystemdDiagnostics {
                 }
                 _ => {
                     values.contains(&value)
-                        || (SystemdConstants::is_boolean_directive(&section.name, &directive.key)
+                        || (values.contains(&"true")
+                            && values.contains(&"false")
                             && is_boolean_value(value))
                 }
             };
