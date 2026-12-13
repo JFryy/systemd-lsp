@@ -16,6 +16,12 @@ macro_rules! cached {
     }};
 }
 
+pub(crate) fn is_boolean_value(value: &str) -> bool {
+    BOOLEAN_VALUES
+        .iter()
+        .any(|candidate| value.eq_ignore_ascii_case(candidate))
+}
+
 impl SystemdConstants {
     pub fn valid_sections() -> &'static [&'static str] {
         cached!(Vec<&'static str>, || include_str!("../docs/sections.txt")
