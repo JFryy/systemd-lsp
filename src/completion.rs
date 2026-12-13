@@ -786,6 +786,21 @@ mod tests {
     }
 
     #[test]
+    fn test_sandbox_mode_completions() {
+        for (key, modes) in [
+            ("PrivateTmp", &["disconnected"][..]),
+            ("ProtectControlGroups", &["private", "strict"]),
+            ("ProtectHostname", &["private"]),
+        ] {
+            let items = SystemdCompletion::get_value_completions("Service", key).unwrap();
+            for mode in ["yes", "no"].iter().chain(modes) {
+                assert!(items.iter().any(|item| item.label == *mode), "{key}={mode}");
+            }
+            assert!(!items.iter().any(|item| item.label == "connected"));
+        }
+    }
+
+    #[test]
     fn test_no_value_completions_for_freeform_directive() {
         let completion = SystemdCompletion::new();
         let parser = SystemdParser::new();
