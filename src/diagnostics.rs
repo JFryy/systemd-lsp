@@ -141,6 +141,12 @@ impl SystemdDiagnostics {
         {
             let value = directive.value.as_str();
             let is_valid = match directive.key.as_str() {
+                // systemd accepts this alias for yes, but only documents disconnected.
+                "PrivateTmp" if value == "connected" => true,
+                "ProtectHostname" => match value.split_once(':') {
+                    Some((mode, hostname)) => valid_hostname_assignment(mode, hostname),
+                    None => value.is_empty() || value == "private" || is_boolean_value(value),
+                },
                 "StandardOutput" | "StandardError" => {
                     values.iter().any(|&v| value == v || value.starts_with(v))
                 }
@@ -153,13 +159,19 @@ impl SystemdDiagnostics {
             };
 
             if !is_valid {
+                let expected = match directive.key.as_str() {
+                    "ProtectHostname" => {
+                        "a boolean, private, yes:<hostname>, private:<hostname>, or empty to reset"
+                            .to_owned()
+                    }
+                    "PrivateTmp" => "a boolean, connected, or disconnected".to_owned(),
+                    _ => values.join(", "),
+                };
                 diagnostics.push(Self::create_value_diagnostic(
                     directive,
                     format!(
-                        "Invalid {} value '{}'. Valid values: {}",
-                        directive.key,
-                        directive.value,
-                        values.join(", ")
+                        "Invalid {} value '{}'. Valid values: {expected}",
+                        directive.key, directive.value
                     ),
                 ));
             }
@@ -188,6 +200,41 @@ impl SystemdDiagnostics {
             ..Diagnostic::default()
         }
     }
+}
+
+fn valid_hostname_assignment(mode: &str, hostname: &str) -> bool {
+    if mode != "private"
+        && !["yes", "true", "on", "1", "y", "t"]
+            .iter()
+            .any(|alias| mode.eq_ignore_ascii_case(alias))
+    {
+        return false;
+    }
+
+    // systemd expands unit specifiers before checking the 64-byte hostname limit.
+    // Only the literal bytes are knowable without the host and unit instance.
+    let mut literal_len = hostname.len();
+    let mut bytes = hostname.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'%' => {
+                // unit_full_printf() specifiers, including the common specifier tables.
+                let Some(code) = bytes.next() else {
+                    return false;
+                };
+                if !b"ABCDEGHIJLMNPRSTUVWYabcdfghijlmnopqrstuvwy".contains(&code) {
+                    return false;
+                }
+                literal_len -= 2;
+            }
+            b'.' | b'-' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => {}
+            _ => return false,
+        }
+    }
+    literal_len <= 64
+        && hostname
+            .split('.')
+            .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
 }
 
 #[cfg(test)]
@@ -427,7 +474,12 @@ mod tests {
 
     #[test]
     fn test_all_boolean_spellings_valid_for_existing_boolean_directives() {
-        for key in ["NoNewPrivileges", "PrivateTmp"] {
+        for key in [
+            "NoNewPrivileges",
+            "PrivateTmp",
+            "ProtectControlGroups",
+            "ProtectHostname",
+        ] {
             for value in BOOLEAN_SPELLINGS {
                 let unit = create_test_unit(vec![("Service", vec![(key, value)])]);
 
@@ -438,6 +490,75 @@ mod tests {
                     "{key}={value} should be valid, got {result:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_sandbox_modes() {
+        let diagnostics = SystemdDiagnostics::new();
+        for (key, value, valid) in [
+            ("PrivateTmp", "connected", true),
+            ("PrivateTmp", "disconnected", true),
+            ("PrivateTmp", "CONNECTED", false),
+            ("PrivateTmp", "", false),
+            ("ProtectControlGroups", "private", true),
+            ("ProtectControlGroups", "strict", true),
+            ("ProtectControlGroups", "Strict", false),
+            ("ProtectControlGroups", "", false),
+            ("ProtectHostname", "private", true),
+            ("ProtectHostname", "Private", false),
+            ("ProtectHostname", "", true),
+        ] {
+            for section in ["Service", "Socket", "Mount", "Swap"] {
+                let unit = create_test_unit(vec![(section, vec![(key, value)])]);
+                let result = diagnostics.diagnose(&unit);
+                assert_eq!(
+                    result.is_empty(),
+                    valid,
+                    "[{section}] {key}={value}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_protect_hostname_suffix() {
+        let diagnostics = SystemdDiagnostics::new();
+        let check = |value: &str, valid: bool| {
+            let unit = create_test_unit(vec![("Service", vec![("ProtectHostname", value)])]);
+            let result = diagnostics.diagnose(&unit);
+            assert_eq!(
+                result.is_empty(),
+                valid,
+                "ProtectHostname={value}: {result:?}"
+            );
+        };
+        for mode in ["private", "YeS", "TRUE", "On", "1", "y", "T"] {
+            check(&format!("{mode}:my-host.example.com"), true);
+        }
+        check("private:%i", true);
+        check("yes:node-%H", true);
+        check(&format!("yes:{}", "a".repeat(64)), true);
+        check(&format!("yes:{}", "a".repeat(65)), false);
+        // %i expands to an empty string for a non-instantiated unit.
+        check(&format!("yes:{}%i", "a".repeat(64)), true);
+        check(&format!("yes:{}%i", "a".repeat(65)), false);
+        for value in [
+            "no:node",
+            "OFF:node",
+            "Private:node",
+            ":node",
+            "yes:",
+            "yes:a:b",
+            "yes:-bad",
+            "yes:bad-.test",
+            "yes:a..b",
+            "yes:a.",
+            "yes:a_b",
+            "yes:%Z",
+            "yes:%%",
+        ] {
+            check(value, false);
         }
     }
 

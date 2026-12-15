@@ -3,10 +3,14 @@ use std::sync::OnceLock;
 
 pub struct SystemdConstants;
 
-/// Spellings accepted by systemd's parse_boolean().
-const BOOLEAN_VALUES: &[&str] = &[
-    "true", "false", "yes", "no", "1", "0", "on", "off", "y", "n", "t", "f",
-];
+/// Spellings accepted by systemd's parse_boolean(), plus optional directive-specific modes.
+macro_rules! boolean_values {
+    ($($mode:literal),*) => {
+        &["true", "false", "yes", "no", "1", "0", "on", "off", "y", "n", "t", "f" $(, $mode)*] as &[&str]
+    };
+}
+
+const BOOLEAN_VALUES: &[&str] = boolean_values!();
 
 /// Lookup tables are built on first use and shared for the life of the process.
 macro_rules! cached {
@@ -244,7 +248,7 @@ impl SystemdConstants {
         map.insert("ProtectKernelTunables", boolean_values);
         map.insert("ProtectKernelModules", boolean_values);
         map.insert("ProtectKernelLogs", boolean_values);
-        map.insert("ProtectControlGroups", boolean_values);
+        map.insert("ProtectControlGroups", boolean_values!("private", "strict"));
         map.insert("RestrictRealtime", boolean_values);
         map.insert("RestrictSUIDSGID", boolean_values);
         map.insert("RemoveIPC", boolean_values);
@@ -252,29 +256,11 @@ impl SystemdConstants {
         map.insert("MountAPIVFS", boolean_values);
         map.insert("LockPersonality", boolean_values);
         map.insert("MemoryDenyWriteExecute", boolean_values);
-        map.insert("ProtectHostname", boolean_values);
+        map.insert("ProtectHostname", boolean_values!("private"));
         map.insert("ProtectClock", boolean_values);
         map.insert("PrivatePIDs", boolean_values);
 
-        // PrivateTmp with additional 'disconnected' value
-        map.insert(
-            "PrivateTmp",
-            &[
-                "true",
-                "false",
-                "yes",
-                "no",
-                "1",
-                "0",
-                "on",
-                "off",
-                "y",
-                "n",
-                "t",
-                "f",
-                "disconnected",
-            ] as &[&str],
-        );
+        map.insert("PrivateTmp", boolean_values!("disconnected"));
 
         // DevicePolicy values
         map.insert("DevicePolicy", &["auto", "closed", "strict"] as &[&str]);
