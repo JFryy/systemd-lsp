@@ -251,6 +251,22 @@ effect.
 
 Added in version 201.
 
+### Tags=
+
+A space-separated list of tags attached to this unit.
+Tags are user-defined labels used to track any administrator-defined attribute
+of a unit, often to classify and group units. For example:
+" `Tags=company.backend.trigger-reason=api-event-123456789 company.foobar`"
+
+Unit tags follow the syntax of machine tags, see
+[machine-info(5)](machine-info.html#) for
+a description of the syntax.
+
+Tags should be namespaced. In particular, tags belonging to an organization or company should
+be prefixed with some identifier for the organization before the first dot.
+
+Added in version 263.
+
 ### Wants=
 
 Configures (weak) requirement dependencies on other units. This option may be
@@ -716,6 +732,9 @@ This functionality replaces the older mechanism that allowed a program to set
 " `argv[0][0] = '@'`" as described at
 [systemd and Storage Daemons for the Root File\
 System](https://systemd.io/ROOT_STORAGE_DAEMONS), which however continues to be supported.
+
+This option is only available for system services and is not supported for services
+running in per-user instances of the service manager.
 
 Added in version 255.
 
@@ -1265,6 +1284,18 @@ manager this may be used to conditionalize services based on credentials passed 
 `unit@.service` service instance belonging to the user. The argument must be a
 valid credential name.
 
+If no such credential was passed into the service manager, the credential stores are searched
+too, i.e. the same directories that `ImportCredential=` searches (see
+[systemd.exec(5)](systemd.exec.html#)),
+such as `/etc/credstore/`, `/run/credstore/`,
+`/usr/lib/credstore/` and their `.encrypted` counterparts for
+the system service manager, and `$XDG_CONFIG_HOME/credstore/`,
+`$XDG_RUNTIME_DIR/credstore/`, `$HOME/.local/lib/credstore/`
+and their `.encrypted` counterparts for the per-user service manager. Hence any
+credential that `ImportCredential=` would pass to a service also satisfies this
+condition. For encrypted credentials only their existence is checked, they are not decrypted. Before
+version 263, only the credentials passed into the service manager were checked.
+
 Added in version 252.
 
 ### ConditionEnvironment=
@@ -1449,10 +1480,13 @@ Added in version 244.
 
 `ConditionPathIsEncrypted=` is similar to
 `ConditionPathExists=` but verifies that the underlying file system's backing
-block device is encrypted using dm-crypt/LUKS. Note that this check does not cover ext4
-per-directory encryption, and only detects block level encryption. Moreover, if the specified path
-resides on a file system on top of a loopback block device, only encryption above the loopback device is
-detected. It is not detected whether the file system backing the loopback block device is encrypted.
+block device is encrypted (using LUKS, BitLocker, or some other mechanism supported by
+[dm-crypt](https://docs.kernel.org/admin-guide/device-mapper/dm-crypt.html)).
+Block devices merely authenticated via dm-verity or dm-integrity are not considered encrypted. Note
+that this check does not cover ext4 per-directory encryption, and only detects block level
+encryption. Moreover, if the specified path resides on a file system on top of a loopback block
+device, only encryption above the loopback device is detected. It is not detected whether the file
+system backing the loopback block device is encrypted.
 
 Added in version 246.
 
@@ -1625,6 +1659,11 @@ such as
 among others. For the full list, see the documentation on
 [ARM64 ELF hwcaps](https://docs.kernel.org/arch/arm64/elf_hwcaps.html).
 
+See
+[systemd-analyze(1)](systemd-analyze.html#)'s
+**cpu-features** command for the complete list of known CPU features for the system.
+
+
 To avoid ambiguities in mixed-architecture fleets, the value can be prefixed
 with the architecture name using the form " `ARCH.FEATURE`". If the
 architecture prefix does not match the running system, the condition evaluates
@@ -1671,11 +1710,12 @@ tags matches.
 Tags may be parameterized with a value in the form
 " `key=value`"; the
 " `=`" and the value are part of the tag and thus part of the string the pattern is
-matched against. Hence " `ConditionMachineTag=role=webserver`" matches the tag
-" `role=webserver`" exactly, " `ConditionMachineTag=role=*`" matches any
-value assigned to the " `role`" key, and " `ConditionMachineTag=role`"
-(without " `=`") does _not_ match " `role=webserver`".
-See
+matched against. Hence " `ConditionMachineTag=company.role=webserver`" matches the
+tag " `company.role=webserver`" exactly,
+" `ConditionMachineTag=company.role=*`" matches any value assigned to the
+" `company.role`" key, and " `ConditionMachineTag=company.role`"
+(without " `=`") does _not_ match
+" `company.role=webserver`". See
 [machine-info(5)](machine-info.html#)
 for the precise syntax of machine tags.
 

@@ -82,6 +82,12 @@ when permissions allow that.
 Note that files whose name starts with a dot (i.e. hidden files) are generally ignored when
 monitoring these paths.
 
+Directories are not watched recursively. If `PathChanged=` or
+`PathModified=` specifies a directory, only changes to the directory itself and to
+the entries directly inside it are noticed. Changes further down the tree, for example to a file in a
+subdirectory, do not activate the unit. To watch such a file, specify its path or the path of its
+parent directory explicitly.
+
 ### PathExistsGlob=
 
 Defines paths to monitor for certain changes:
@@ -125,6 +131,12 @@ when permissions allow that.
 
 Note that files whose name starts with a dot (i.e. hidden files) are generally ignored when
 monitoring these paths.
+
+Directories are not watched recursively. If `PathChanged=` or
+`PathModified=` specifies a directory, only changes to the directory itself and to
+the entries directly inside it are noticed. Changes further down the tree, for example to a file in a
+subdirectory, do not activate the unit. To watch such a file, specify its path or the path of its
+parent directory explicitly.
 
 ### PathChanged=
 
@@ -170,6 +182,12 @@ when permissions allow that.
 Note that files whose name starts with a dot (i.e. hidden files) are generally ignored when
 monitoring these paths.
 
+Directories are not watched recursively. If `PathChanged=` or
+`PathModified=` specifies a directory, only changes to the directory itself and to
+the entries directly inside it are noticed. Changes further down the tree, for example to a file in a
+subdirectory, do not activate the unit. To watch such a file, specify its path or the path of its
+parent directory explicitly.
+
 ### PathModified=
 
 Defines paths to monitor for certain changes:
@@ -214,6 +232,12 @@ when permissions allow that.
 Note that files whose name starts with a dot (i.e. hidden files) are generally ignored when
 monitoring these paths.
 
+Directories are not watched recursively. If `PathChanged=` or
+`PathModified=` specifies a directory, only changes to the directory itself and to
+the entries directly inside it are noticed. Changes further down the tree, for example to a file in a
+subdirectory, do not activate the unit. To watch such a file, specify its path or the path of its
+parent directory explicitly.
+
 ### DirectoryNotEmpty=
 
 Defines paths to monitor for certain changes:
@@ -257,6 +281,12 @@ when permissions allow that.
 
 Note that files whose name starts with a dot (i.e. hidden files) are generally ignored when
 monitoring these paths.
+
+Directories are not watched recursively. If `PathChanged=` or
+`PathModified=` specifies a directory, only changes to the directory itself and to
+the entries directly inside it are noticed. Changes further down the tree, for example to a file in a
+subdirectory, do not activate the unit. To watch such a file, specify its path or the path of its
+parent directory explicitly.
 
 ### Unit=
 

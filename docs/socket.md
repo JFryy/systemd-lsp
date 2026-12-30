@@ -380,6 +380,17 @@ the UDP-Lite ( `IPPROTO_UDPLITE`), SCTP
 ( `IPPROTO_SCTP`) or MPTCP
 ( `IPPROTO_MPTCP`) protocol, respectively.
 
+Also takes `mptcp-auto`, which is equivalent to `mptcp` if
+MPTCP is available, and otherwise falls back to TCP. MPTCP is considered unavailable if the kernel
+does not support it, or if it has been disabled for the network namespace via the
+`net.mptcp.enabled` sysctl. Whether MPTCP is available is checked again each time
+the socket is opened.
+
+This setting only applies to `AF_INET` and `AF_INET6`
+sockets of a matching socket type, and is ignored for all others.
+
+Added in version 263.
+
 Added in version 229.
 
 ### BindIPv6Only=

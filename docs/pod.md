@@ -106,11 +106,10 @@ Specify a custom network for the pod.
 This has the same format as the `--network` option to `podman pod create`.
 For example, use `host` to use the host network in the pod, or `none` to not set up networking in the pod.
 
-Special case:
-
-- If the `name` of the network ends with `.network`, Quadlet will look for the corresponding `.network` Quadlet unit. If found, Quadlet will use the name of the Network set in the Unit, otherwise, `systemd-$name` is used.
-
-The generated systemd service contains a dependency on the service unit generated for that `.network` unit. Note: the corresponding `.network` file must exist.
+If the network name ends with `.network`, Quadlet uses the network defined
+by the referenced unit and adds a dependency on its generated service.
+For example, Quadlet looks for `net@blue.network` first and falls back to
+`net@.network` if the instance is missing.
 
 This key can be listed multiple times.
 
@@ -214,10 +213,10 @@ If `SOURCE-VOLUME` starts with `.`, Quadlet resolves the path relative to the lo
 
 Special case:
 
-- If `SOURCE-VOLUME` ends with `.volume`, Quadlet will look for the corresponding `.volume` Quadlet unit. If found, Quadlet will use the name of the Volume set in the Unit, otherwise, `systemd-$name` is used. Note: the corresponding `.volume` file must exist.
-
-The generated systemd service contains a dependency on the service unit generated for that `.volume` unit,
-or on `$name-volume.service` if the `.volume` unit is not found.
+- If `SOURCE-VOLUME` ends with `.volume`, Quadlet uses the volume name from the
+  referenced unit and adds a dependency on its generated service. For an
+  explicit instance such as `data@blue.volume`, Quadlet looks for that unit first
+  and falls back to `data@.volume` if the instance is missing.
 
 This key can be listed multiple times.
 

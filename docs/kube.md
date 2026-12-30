@@ -76,9 +76,10 @@ Specify a custom network for the container. This has the same format as the `--n
 to `podman kube play`. For example, use `host` to use the host network in the container, or `none` to
 not set up networking in the container.
 
-Special case:
-
-- If the `name` of the network ends with `.network`, a Podman network called `systemd-$name` is used, and the generated systemd service contains a dependency on the `$name-network.service`. Such a network can be automatically created by using a `$name.network` Quadlet file. Note: the corresponding `.network` file must exist.
+If the network name ends with `.network`, Quadlet uses the network defined
+by the referenced unit and adds a dependency on its generated service.
+For example, Quadlet looks for `net@blue.network` first and falls back to
+`net@.network` if the instance is missing.
 
 This key can be listed multiple times.
 

@@ -72,6 +72,7 @@ IOReadBandwidthMax
 IOReadIOPSMax
 IOSchedulingClass
 IOSchedulingPriority
+IOUringFilter
 IOWeight
 IOWriteBandwidthMax
 IOWriteIOPSMax

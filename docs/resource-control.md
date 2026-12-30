@@ -268,6 +268,23 @@ This setting is supported only with the unified control group hierarchy.
 
 Added in version 244.
 
+### CPUSetPartition=
+
+Sets the `cpuset` partition type for the executed processes. Takes one
+of " `member`", " `root`", or " `isolated`". This setting
+controls the " `cpuset.cpus.partition`" cgroup attribute.
+
+When set to " `member`", the cpuset operates in normal mode.
+" `root`" creates a partition root, which can further divide CPUs among child cgroups.
+" `isolated`" provides full CPU isolation, useful for real-time workloads that
+require dedicated CPU resources without interference from other processes.
+Defaults to the kernel default, which is " `member`". For more details about this
+control group attribute, see [Control Groups v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
+
+This setting requires `AllowedCPUs=` to also be set.
+
+Added in version 261.
+
 ### MemoryAccounting=
 
 This setting controls the `memory` controller in the unified hierarchy.
@@ -622,23 +639,6 @@ boot-up and shutdown differently than during normal runtime.
 This setting is supported only with the unified control group hierarchy.
 
 Added in version 244.
-
-### CPUSetPartition=
-
-Sets the `cpuset` partition type for the executed processes. Takes one
-of " `member`", " `root`", or " `isolated`". This setting
-controls the " `cpuset.cpus.partition`" cgroup attribute.
-
-When set to " `member`", the cpuset operates in normal mode.
-" `root`" creates a partition root, which can further divide CPUs among child cgroups.
-" `isolated`" provides full CPU isolation, useful for real-time workloads that
-require dedicated CPU resources without interference from other processes.
-Defaults to the kernel default, which is " `member`". For more details about this
-control group attribute, see [Control Groups v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
-
-This setting requires `AllowedCPUs=` to also be set.
-
-Added in version 261.
 
 ### TasksAccounting=
 
@@ -998,59 +998,48 @@ Added in version 235.
 
 ### SocketBindAllow=
 
-Configures restrictions on the ability of unit processes to invoke [bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html) on a
-socket. Both allow and deny rules to be defined that restrict which addresses a socket may be bound
-to.
+Configure restrictions on the ability of unit processes to invoke
+[bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html)
+on a socket:
 
-_`bind-rule`_ describes socket properties such as _`address-family`_,
-_`transport-protocol`_ and _`ip-ports`_.
+- binding to a socket is allowed when a socket address matches an entry in the
+`SocketBindAllow=` list,
 
-_`bind-rule`_ :=
-{ \[ _`address-family`_ `:`\]\[ _`transport-protocol`_ `:`\]\[ _`ip-ports`_\] \| `any` }
+- otherwise, binding is denied when the socket address matches an entry in the
+`SocketBindDeny=` list,
 
-_`address-family`_ := { `ipv4` \| `ipv6` }
-
-_`transport-protocol`_ := { `tcp` \| `udp` }
-
-_`ip-ports`_ := { _`ip-port`_ \| _`ip-port-range`_ }
-
-An optional _`address-family`_ expects `ipv4` or `ipv6` values.
-If not specified, a rule will be matched for both IPv4 and IPv6 addresses and applied depending on other socket fields, e.g. _`transport-protocol`_,
-_`ip-port`_.
-
-An optional _`transport-protocol`_ expects `tcp` or `udp` transport protocol names.
-If not specified, a rule will be matched for any transport protocol.
-
-An optional _`ip-port`_ value must lie within 1…65535 interval inclusively, i.e.
-dynamic port `0` is not allowed. A range of sequential ports is described by
-_`ip-port-range`_ := _`ip-port-low`_ `-` _`ip-port-high`_,
-where _`ip-port-low`_ is smaller than or equal to _`ip-port-high`_
-and both are within 1…65535 inclusively.
-
-A special value `any` can be used to apply a rule to any address family, transport protocol and any port with a positive value.
-
-To allow multiple rules assign `SocketBindAllow=` or `SocketBindDeny=` multiple times.
-To clear the existing assignments pass an empty `SocketBindAllow=` or `SocketBindDeny=`
-assignment.
-
-For each of `SocketBindAllow=` and `SocketBindDeny=`, maximum allowed number of assignments is
-`128`.
-
-- Binding to a socket is allowed when a socket address matches an entry in the
-`SocketBindAllow=` list.
-
-- Otherwise, binding is denied when the socket address matches an entry in the
-`SocketBindDeny=` list.
-
-- Otherwise, binding is allowed.
+- otherwise, binding is allowed.
 
 
-The feature is implemented with `cgroup/bind4` and `cgroup/bind6` cgroup-bpf hooks.
+A _`bind-rule`_ consists of colon-separated parts:
+_`address-family`_, _`transport-protocol`_,
+_`ip-ports`_, in this order. Each item is optional and may be skipped.
 
-Note that these settings apply to any [bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html)
+
+An optional _`address-family`_ is either `ipv4` or
+`ipv6`. If not specified, the rule matches both IPv4 and IPv6 addresses.
+
+An optional _`transport-protocol`_ is either `tcp`
+or `udp`. If not specified, the rule matches any protocol.
+
+An optional _`ip-ports`_ specification is either a single port in the
+inclusive range 1…65535, or a range of ports
+_`low`_ `-` _`high`_, where
+_`low`_ is smaller than or equal to _`high`_ and both
+are within the inclusive range 1…65535, or the special value `any` which matches
+all ports.
+
+Both `SocketBindAllow=` and `SocketBindDeny=` can be
+specified multiple times (up to 128 each). An empty assignment clears all previous rules of that
+setting.
+
+The feature is implemented with `cgroup/bind4` and
+`cgroup/bind6` cgroup-bpf hooks.
+
+Note that these settings apply to any
+[bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html)
 system call invocation by the unit processes, regardless in which network namespace they are
-placed. Or in other words: changing the network namespace is not a suitable mechanism for escaping
-these restrictions on `bind()`.
+placed. Or in other words: changing the network namespace does not lift these restrictions.
 
 Examples:
 
@@ -1099,59 +1088,48 @@ Added in version 249.
 
 ### SocketBindDeny=
 
-Configures restrictions on the ability of unit processes to invoke [bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html) on a
-socket. Both allow and deny rules to be defined that restrict which addresses a socket may be bound
-to.
+Configure restrictions on the ability of unit processes to invoke
+[bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html)
+on a socket:
 
-_`bind-rule`_ describes socket properties such as _`address-family`_,
-_`transport-protocol`_ and _`ip-ports`_.
+- binding to a socket is allowed when a socket address matches an entry in the
+`SocketBindAllow=` list,
 
-_`bind-rule`_ :=
-{ \[ _`address-family`_ `:`\]\[ _`transport-protocol`_ `:`\]\[ _`ip-ports`_\] \| `any` }
+- otherwise, binding is denied when the socket address matches an entry in the
+`SocketBindDeny=` list,
 
-_`address-family`_ := { `ipv4` \| `ipv6` }
-
-_`transport-protocol`_ := { `tcp` \| `udp` }
-
-_`ip-ports`_ := { _`ip-port`_ \| _`ip-port-range`_ }
-
-An optional _`address-family`_ expects `ipv4` or `ipv6` values.
-If not specified, a rule will be matched for both IPv4 and IPv6 addresses and applied depending on other socket fields, e.g. _`transport-protocol`_,
-_`ip-port`_.
-
-An optional _`transport-protocol`_ expects `tcp` or `udp` transport protocol names.
-If not specified, a rule will be matched for any transport protocol.
-
-An optional _`ip-port`_ value must lie within 1…65535 interval inclusively, i.e.
-dynamic port `0` is not allowed. A range of sequential ports is described by
-_`ip-port-range`_ := _`ip-port-low`_ `-` _`ip-port-high`_,
-where _`ip-port-low`_ is smaller than or equal to _`ip-port-high`_
-and both are within 1…65535 inclusively.
-
-A special value `any` can be used to apply a rule to any address family, transport protocol and any port with a positive value.
-
-To allow multiple rules assign `SocketBindAllow=` or `SocketBindDeny=` multiple times.
-To clear the existing assignments pass an empty `SocketBindAllow=` or `SocketBindDeny=`
-assignment.
-
-For each of `SocketBindAllow=` and `SocketBindDeny=`, maximum allowed number of assignments is
-`128`.
-
-- Binding to a socket is allowed when a socket address matches an entry in the
-`SocketBindAllow=` list.
-
-- Otherwise, binding is denied when the socket address matches an entry in the
-`SocketBindDeny=` list.
-
-- Otherwise, binding is allowed.
+- otherwise, binding is allowed.
 
 
-The feature is implemented with `cgroup/bind4` and `cgroup/bind6` cgroup-bpf hooks.
+A _`bind-rule`_ consists of colon-separated parts:
+_`address-family`_, _`transport-protocol`_,
+_`ip-ports`_, in this order. Each item is optional and may be skipped.
 
-Note that these settings apply to any [bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html)
+
+An optional _`address-family`_ is either `ipv4` or
+`ipv6`. If not specified, the rule matches both IPv4 and IPv6 addresses.
+
+An optional _`transport-protocol`_ is either `tcp`
+or `udp`. If not specified, the rule matches any protocol.
+
+An optional _`ip-ports`_ specification is either a single port in the
+inclusive range 1…65535, or a range of ports
+_`low`_ `-` _`high`_, where
+_`low`_ is smaller than or equal to _`high`_ and both
+are within the inclusive range 1…65535, or the special value `any` which matches
+all ports.
+
+Both `SocketBindAllow=` and `SocketBindDeny=` can be
+specified multiple times (up to 128 each). An empty assignment clears all previous rules of that
+setting.
+
+The feature is implemented with `cgroup/bind4` and
+`cgroup/bind6` cgroup-bpf hooks.
+
+Note that these settings apply to any
+[bind(2)](https://man7.org/linux/man-pages/man2/bind.2.html)
 system call invocation by the unit processes, regardless in which network namespace they are
-placed. Or in other words: changing the network namespace is not a suitable mechanism for escaping
-these restrictions on `bind()`.
+placed. Or in other words: changing the network namespace does not lift these restrictions.
 
 Examples:
 
@@ -1200,11 +1178,11 @@ Added in version 249.
 
 ### RestrictNetworkInterfaces=
 
-Takes a list of space-separated network interface names. This option restricts the network
-interfaces that processes of this unit can use. By default, processes can only use the network interfaces
-listed (allow-list). If the first character of the rule is " `~`", the effect is inverted:
-the processes can only use network interfaces not listed (deny-list).
-
+Takes a comma- or space-separated list of network interface names. This option restricts the
+network interfaces that processes of this unit can use. By default, processes can only use the network
+interfaces listed (allow-list). If the first character of the rule is " `~`", the effect is
+inverted: the processes can only use network interfaces not listed (deny-list). Note: to specify
+an interface with a comma in the name, use quotes.
 
 This option can appear multiple times, in which case the network interface names are merged. If the
 empty string is assigned the set is reset, all prior assignments will have not effect.
@@ -1589,15 +1567,21 @@ Added in version 208.
 ### Slice=
 
 The name of the slice unit to place the unit
-in. Defaults to `system.slice` for all
-non-instantiated units of all unit types (except for slice
-units themselves see below). Instance units are by default
-placed in a subslice of `system.slice`
-that is named after the template name.
+in. This option may be used to arrange systemd units
+in a hierarchy of slices each of which might have
+resource settings applied. Defaults to
+`system.slice` in the system manager,
+and `app.slice` in the user manager,
+except as outlined below.
 
-This option may be used to arrange systemd units in a
-hierarchy of slices each of which might have resource
-settings applied.
+User manager units that follow the XDG Unit Naming Convention
+for Apps (as defined in [Desktop Environments](https://systemd.io/DESKTOP_ENVIRONMENTS))
+are by default placed in a subslice of `app.slice`
+that is named after the app ID.
+
+Instance units are by default placed in a subslice of
+`system.slice` or `app.slice`
+that is named after the template name.
 
 For units of type slice, the only accepted value for
 this setting is the parent slice. Since the name of a slice

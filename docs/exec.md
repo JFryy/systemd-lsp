@@ -55,6 +55,23 @@ system call. If this is used, it must be ensured that the process binary and all
 are available in the new root. Note that setting this parameter might result in additional
 dependencies to be added to the unit (see above).
 
+If multiple root settings are configured, the first one that is set is used, in this
+order:
+
+1. `RootDirectoryFileDescriptor=` (the transient unit property set by
+    [systemd-run(1)](systemd-run.html#)'s
+    `--root-directory=`)
+
+2. `RootImage=`
+
+3. `RootDirectory=`
+
+4. `RootMStack=`
+
+
+The other settings are ignored, but still shown by **systemctl**
+**show**.
+
 The `MountAPIVFS=` and `PrivateUsers=` settings are particularly useful
 in conjunction with `RootDirectory=`. For details, see below.
 
@@ -119,6 +136,23 @@ file will be made available for the service (read-only) as
 It will be updated automatically on soft reboot (see:
 [systemd-soft-reboot.service(8)](systemd-soft-reboot.service.html#)),
 in case the service is configured to survive it.
+
+If multiple root settings are configured, the first one that is set is used, in this
+order:
+
+1. `RootDirectoryFileDescriptor=` (the transient unit property set by
+    [systemd-run(1)](systemd-run.html#)'s
+    `--root-directory=`)
+
+2. `RootImage=`
+
+3. `RootDirectory=`
+
+4. `RootMStack=`
+
+
+The other settings are ignored, but still shown by **systemctl**
+**show**.
 
 In place of the image path a " `.v/`" versioned directory may be specified, see
 [systemd.v(7)](systemd.v.html#) for
@@ -193,13 +227,21 @@ Added in version 247.
 ### RootEphemeral=
 
 Takes a boolean argument. If enabled, executed processes will run in an ephemeral
-copy of the root directory or root image. The ephemeral copy is placed in
+copy of the root directory, root image, or the directory passed as
+`RootDirectoryFileDescriptor=` (the transient unit property set by
+[systemd-run(1)](systemd-run.html#)'s
+`--root-directory=`).
+The ephemeral copy is placed in
 `/var/lib/systemd/ephemeral-trees/` while the service is active and is cleaned up
 when the service is stopped or restarted. If `RootDirectory=` is used and the root
 directory is a subvolume, the ephemeral copy will be created by making a snapshot of the subvolume.
 
 
-To make sure making ephemeral copies can be made efficiently, the root directory or root image
+This setting is ignored if none of `RootDirectory=`,
+`RootImage=`, or `RootDirectoryFileDescriptor=` is set.
+
+To make sure making ephemeral copies can be made efficiently, the root directory, root image,
+or directory passed as `RootDirectoryFileDescriptor=`
 should be located on the same filesystem as `/var/lib/systemd/ephemeral-trees/`.
 When using `RootEphemeral=` with root directories,
 [btrfs(5)](https://btrfs.readthedocs.io/en/latest/btrfs-man5.html)
@@ -244,12 +286,16 @@ Added in version 246.
 
 Takes a PKCS7 signature of the `RootHash=` option as a path to a
 DER-encoded signature file, or as an ASCII base64 string encoding of a DER-encoded signature prefixed
-by " `base64:`". The dm-verity volume will only be opened if the signature of the root
-hash is valid and signed by a public key present in the kernel keyring. If this option is not
-specified, but a file with the `.roothash.p7s` suffix is found next to the image
-file, bearing otherwise the same name (except if the image has the `.raw` suffix,
-in which case the signature file must not have it in its name), the signature is read from it and
-automatically used.
+by " `base64:`". The signature is validated against the public keys in the kernel
+keyring and the certificates in `/etc/verity.d/`. If neither validates the
+signature, the dm-verity volume is only opened if `RootImagePolicy=` allows
+`verity` for the root partition, which the default policy does. To require a valid
+signature, set `RootImagePolicy=` to a policy that allows `signed`
+but not `verity` for the root partition. If this option is not specified, but a file
+with the `.roothash.p7s` suffix is found next to the image file, bearing otherwise
+the same name (except if the image has the `.raw` suffix, in which case the
+signature file must not have it in its name), the signature is read from it and automatically
+used.
 
 If the disk image contains a separate `/usr/` partition it may also be
 Verity protected, in which case the signature for the root hash may configured via a
@@ -373,6 +419,23 @@ directory encapsulating a mount stack consisting of layers and bind mounts. Simi
 `RootDirectory=` and `RootImage=` this runs the service off a
 distinct root file system, in this case set up via " `overlayfs`".
 
+If multiple root settings are configured, the first one that is set is used, in this
+order:
+
+1. `RootDirectoryFileDescriptor=` (the transient unit property set by
+    [systemd-run(1)](systemd-run.html#)'s
+    `--root-directory=`)
+
+2. `RootImage=`
+
+3. `RootDirectory=`
+
+4. `RootMStack=`
+
+
+The other settings are ignored, but still shown by **systemctl**
+**show**.
+
 Since `.mstack/` directories may reference disk images (DDIs) similar device
 policy extensions and dependencies are in effect when `RootMStack=` is used as are
 if `RootImage=` is used.
@@ -397,7 +460,13 @@ and the API file systems `/proc/`, `/sys/`, `/dev/` and
 already mounted. Note that this option has no effect unless used in conjunction with
 `RootDirectory=`/ `RootImage=` as these four mounts are
 generally mounted in the host anyway, and unless the root directory is changed, the private mount namespace
-will be a 1:1 copy of the host's, and include these four mounts. Note that the `/dev/` file
+will be a 1:1 copy of the host's, and include these four mounts. A writable `/run/`
+" `tmpfs`" is only set up when a separate root directory
+( `RootDirectory=`/ `RootImage=`) is used, where
+`/run/` is private. Otherwise `/run/` is the host's and, under
+`ProtectSystem=strict`, read-only like the rest of the hierarchy; request a writable
+`/run/` (or a subdirectory of it) explicitly via `ReadWritePaths=`
+or `RuntimeDirectory=` if needed. Note that the `/dev/` file
 system of the host is bind mounted if this option is used without `PrivateDevices=`. To run
 the service with a private, minimal version of `/dev/`, combine this option with
 `PrivateDevices=`.
@@ -1057,7 +1126,10 @@ options from the following list: `keep-caps`, `keep-caps-locked`,
 `exec-deny-interactive`, and `exec-deny-interactive-locked`.
 This option may appear more than once, in which case the secure bits are
 ORed. If the empty string is assigned to this option, the bits are reset to 0. This does not affect commands
-prefixed with " `+`". See [capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html)
+prefixed with " `+`". Bits set for the service manager itself, see
+`SecureBits=` in
+[systemd-system.conf(5)](systemd-system.conf.html#),
+are inherited and cannot be cleared here, the listed bits are added to them. See [capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html)
 and [Executability check](https://docs.kernel.org/userspace-api/check_exec.html) for
 details.
 
@@ -1142,6 +1214,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1201,6 +1277,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1262,6 +1342,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1321,6 +1405,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1382,6 +1470,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1441,6 +1533,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1502,6 +1598,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1561,6 +1661,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1622,6 +1726,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1681,6 +1789,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1742,6 +1854,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1801,6 +1917,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1862,6 +1982,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -1921,6 +2045,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -1982,6 +2110,10 @@ enforced if the service is running as root (and not dropping privileges). Due to
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
 
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
+
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
 [systemd-system.conf(5)](systemd-system.conf.html#), and –
@@ -2041,6 +2173,10 @@ processes running under the same UID. Please also note that the `LimitNPROC=` wi
 enforced if the service is running as root (and not dropping privileges). Due to these limitations,
 `TasksMax=` (see [systemd.resource-control(5)](systemd.resource-control.html#)) is typically a better choice than `LimitNPROC=`.
 
+
+These settings, including the defaults described below, do not affect commands prefixed with
+" `+`". Such commands inherit the resource limits of the service manager itself, which may be
+different.
 
 Resource limits not configured explicitly for a unit default to the value configured in the various
 `DefaultLimitCPU=`, `DefaultLimitFSIZE=`, … options available in
@@ -2360,6 +2496,11 @@ what is specified in `RuntimeDirectoryMode=`, `StateDirectoryMode=`,
 `CacheDirectoryMode=`, `LogsDirectoryMode=` and
 `ConfigurationDirectoryMode=`.
 
+When a system unit specifies both a directory and one of its descendants, for example
+`StateDirectory=app app/data/db`, the components below the outer directory
+( `data` and `db` in this example) must be directories,
+not symbolic links.
+
 These options imply `BindPaths=` for the specified paths. When combined with
 `RootDirectory=` or `RootImage=` these paths always reside on the host and
 are mounted from there into the unit's file system namespace.
@@ -2396,6 +2537,18 @@ flag without a destination symlink, the second parameter can be empty, for examp
 
 ```
 ConfigurationDirectory=foo::ro
+```
+
+Because " `:`" separates the parameters, a directory name that contains a
+literal colon must have it escaped as " `\:`". Note that when these settings are
+instead passed over D-Bus to create a transient unit, for example with
+**systemd-run --property=**, the value is unescaped once more by the client, so a
+literal colon requires " `\\:`" in the value received by the client after shell
+quoting. For example:
+
+
+```
+systemd-run --property='ConfigurationDirectory=foo\\:bar' /usr/bin/true
 ```
 
 The directories defined by these options are always created under the standard paths used by systemd
@@ -2488,6 +2641,11 @@ what is specified in `RuntimeDirectoryMode=`, `StateDirectoryMode=`,
 `CacheDirectoryMode=`, `LogsDirectoryMode=` and
 `ConfigurationDirectoryMode=`.
 
+When a system unit specifies both a directory and one of its descendants, for example
+`StateDirectory=app app/data/db`, the components below the outer directory
+( `data` and `db` in this example) must be directories,
+not symbolic links.
+
 These options imply `BindPaths=` for the specified paths. When combined with
 `RootDirectory=` or `RootImage=` these paths always reside on the host and
 are mounted from there into the unit's file system namespace.
@@ -2524,6 +2682,18 @@ flag without a destination symlink, the second parameter can be empty, for examp
 
 ```
 ConfigurationDirectory=foo::ro
+```
+
+Because " `:`" separates the parameters, a directory name that contains a
+literal colon must have it escaped as " `\:`". Note that when these settings are
+instead passed over D-Bus to create a transient unit, for example with
+**systemd-run --property=**, the value is unescaped once more by the client, so a
+literal colon requires " `\\:`" in the value received by the client after shell
+quoting. For example:
+
+
+```
+systemd-run --property='ConfigurationDirectory=foo\\:bar' /usr/bin/true
 ```
 
 The directories defined by these options are always created under the standard paths used by systemd
@@ -2616,6 +2786,11 @@ what is specified in `RuntimeDirectoryMode=`, `StateDirectoryMode=`,
 `CacheDirectoryMode=`, `LogsDirectoryMode=` and
 `ConfigurationDirectoryMode=`.
 
+When a system unit specifies both a directory and one of its descendants, for example
+`StateDirectory=app app/data/db`, the components below the outer directory
+( `data` and `db` in this example) must be directories,
+not symbolic links.
+
 These options imply `BindPaths=` for the specified paths. When combined with
 `RootDirectory=` or `RootImage=` these paths always reside on the host and
 are mounted from there into the unit's file system namespace.
@@ -2652,6 +2827,18 @@ flag without a destination symlink, the second parameter can be empty, for examp
 
 ```
 ConfigurationDirectory=foo::ro
+```
+
+Because " `:`" separates the parameters, a directory name that contains a
+literal colon must have it escaped as " `\:`". Note that when these settings are
+instead passed over D-Bus to create a transient unit, for example with
+**systemd-run --property=**, the value is unescaped once more by the client, so a
+literal colon requires " `\\:`" in the value received by the client after shell
+quoting. For example:
+
+
+```
+systemd-run --property='ConfigurationDirectory=foo\\:bar' /usr/bin/true
 ```
 
 The directories defined by these options are always created under the standard paths used by systemd
@@ -2744,6 +2931,11 @@ what is specified in `RuntimeDirectoryMode=`, `StateDirectoryMode=`,
 `CacheDirectoryMode=`, `LogsDirectoryMode=` and
 `ConfigurationDirectoryMode=`.
 
+When a system unit specifies both a directory and one of its descendants, for example
+`StateDirectory=app app/data/db`, the components below the outer directory
+( `data` and `db` in this example) must be directories,
+not symbolic links.
+
 These options imply `BindPaths=` for the specified paths. When combined with
 `RootDirectory=` or `RootImage=` these paths always reside on the host and
 are mounted from there into the unit's file system namespace.
@@ -2780,6 +2972,18 @@ flag without a destination symlink, the second parameter can be empty, for examp
 
 ```
 ConfigurationDirectory=foo::ro
+```
+
+Because " `:`" separates the parameters, a directory name that contains a
+literal colon must have it escaped as " `\:`". Note that when these settings are
+instead passed over D-Bus to create a transient unit, for example with
+**systemd-run --property=**, the value is unescaped once more by the client, so a
+literal colon requires " `\\:`" in the value received by the client after shell
+quoting. For example:
+
+
+```
+systemd-run --property='ConfigurationDirectory=foo\\:bar' /usr/bin/true
 ```
 
 The directories defined by these options are always created under the standard paths used by systemd
@@ -2872,6 +3076,11 @@ what is specified in `RuntimeDirectoryMode=`, `StateDirectoryMode=`,
 `CacheDirectoryMode=`, `LogsDirectoryMode=` and
 `ConfigurationDirectoryMode=`.
 
+When a system unit specifies both a directory and one of its descendants, for example
+`StateDirectory=app app/data/db`, the components below the outer directory
+( `data` and `db` in this example) must be directories,
+not symbolic links.
+
 These options imply `BindPaths=` for the specified paths. When combined with
 `RootDirectory=` or `RootImage=` these paths always reside on the host and
 are mounted from there into the unit's file system namespace.
@@ -2908,6 +3117,18 @@ flag without a destination symlink, the second parameter can be empty, for examp
 
 ```
 ConfigurationDirectory=foo::ro
+```
+
+Because " `:`" separates the parameters, a directory name that contains a
+literal colon must have it escaped as " `\:`". Note that when these settings are
+instead passed over D-Bus to create a transient unit, for example with
+**systemd-run --property=**, the value is unescaped once more by the client, so a
+literal colon requires " `\\:`" in the value received by the client after shell
+quoting. For example:
+
+
+```
+systemd-run --property='ConfigurationDirectory=foo\\:bar' /usr/bin/true
 ```
 
 The directories defined by these options are always created under the standard paths used by systemd
@@ -3183,10 +3404,15 @@ Paths in `ReadWritePaths=`, `ReadOnlyPaths=`,
 `InaccessiblePaths=`, `ExecPaths=` and
 `NoExecPaths=` may be prefixed with " `-`", in which case they will be
 ignored when they do not exist. If prefixed with " `+`" the paths are taken relative to the root
-directory of the unit, as configured with `RootDirectory=`/ `RootImage=`,
-instead of relative to the root directory of the host (see above). When combining " `-`" and
+directory of the unit, as configured with `RootDirectory=`, instead of relative to the root
+directory of the host (see above). When combining " `-`" and
 " `+`" on the same path make sure to specify " `-`" first, and " `+`"
 second.
+
+Note that this distinction only exists for `RootDirectory=`. If the root is
+configured differently (for example with `RootImage=`), plain paths are taken relative
+to the root directory of the unit as well, and the " `+`" prefix makes no
+difference.
 
 Note that these settings will disconnect propagation of mounts from the unit's processes to the
 host. This means that this setting may not be used for services which shall be able to install mount points in
@@ -3267,10 +3493,15 @@ Paths in `ReadWritePaths=`, `ReadOnlyPaths=`,
 `InaccessiblePaths=`, `ExecPaths=` and
 `NoExecPaths=` may be prefixed with " `-`", in which case they will be
 ignored when they do not exist. If prefixed with " `+`" the paths are taken relative to the root
-directory of the unit, as configured with `RootDirectory=`/ `RootImage=`,
-instead of relative to the root directory of the host (see above). When combining " `-`" and
+directory of the unit, as configured with `RootDirectory=`, instead of relative to the root
+directory of the host (see above). When combining " `-`" and
 " `+`" on the same path make sure to specify " `-`" first, and " `+`"
 second.
+
+Note that this distinction only exists for `RootDirectory=`. If the root is
+configured differently (for example with `RootImage=`), plain paths are taken relative
+to the root directory of the unit as well, and the " `+`" prefix makes no
+difference.
 
 Note that these settings will disconnect propagation of mounts from the unit's processes to the
 host. This means that this setting may not be used for services which shall be able to install mount points in
@@ -3351,10 +3582,15 @@ Paths in `ReadWritePaths=`, `ReadOnlyPaths=`,
 `InaccessiblePaths=`, `ExecPaths=` and
 `NoExecPaths=` may be prefixed with " `-`", in which case they will be
 ignored when they do not exist. If prefixed with " `+`" the paths are taken relative to the root
-directory of the unit, as configured with `RootDirectory=`/ `RootImage=`,
-instead of relative to the root directory of the host (see above). When combining " `-`" and
+directory of the unit, as configured with `RootDirectory=`, instead of relative to the root
+directory of the host (see above). When combining " `-`" and
 " `+`" on the same path make sure to specify " `-`" first, and " `+`"
 second.
+
+Note that this distinction only exists for `RootDirectory=`. If the root is
+configured differently (for example with `RootImage=`), plain paths are taken relative
+to the root directory of the unit as well, and the " `+`" prefix makes no
+difference.
 
 Note that these settings will disconnect propagation of mounts from the unit's processes to the
 host. This means that this setting may not be used for services which shall be able to install mount points in
@@ -3435,10 +3671,15 @@ Paths in `ReadWritePaths=`, `ReadOnlyPaths=`,
 `InaccessiblePaths=`, `ExecPaths=` and
 `NoExecPaths=` may be prefixed with " `-`", in which case they will be
 ignored when they do not exist. If prefixed with " `+`" the paths are taken relative to the root
-directory of the unit, as configured with `RootDirectory=`/ `RootImage=`,
-instead of relative to the root directory of the host (see above). When combining " `-`" and
+directory of the unit, as configured with `RootDirectory=`, instead of relative to the root
+directory of the host (see above). When combining " `-`" and
 " `+`" on the same path make sure to specify " `-`" first, and " `+`"
 second.
+
+Note that this distinction only exists for `RootDirectory=`. If the root is
+configured differently (for example with `RootImage=`), plain paths are taken relative
+to the root directory of the unit as well, and the " `+`" prefix makes no
+difference.
 
 Note that these settings will disconnect propagation of mounts from the unit's processes to the
 host. This means that this setting may not be used for services which shall be able to install mount points in
@@ -3519,10 +3760,15 @@ Paths in `ReadWritePaths=`, `ReadOnlyPaths=`,
 `InaccessiblePaths=`, `ExecPaths=` and
 `NoExecPaths=` may be prefixed with " `-`", in which case they will be
 ignored when they do not exist. If prefixed with " `+`" the paths are taken relative to the root
-directory of the unit, as configured with `RootDirectory=`/ `RootImage=`,
-instead of relative to the root directory of the host (see above). When combining " `-`" and
+directory of the unit, as configured with `RootDirectory=`, instead of relative to the root
+directory of the host (see above). When combining " `-`" and
 " `+`" on the same path make sure to specify " `-`" first, and " `+`"
 second.
+
+Note that this distinction only exists for `RootDirectory=`. If the root is
+configured differently (for example with `RootImage=`), plain paths are taken relative
+to the root directory of the unit as well, and the " `+`" prefix makes no
+difference.
 
 Note that these settings will disconnect propagation of mounts from the unit's processes to the
 host. This means that this setting may not be used for services which shall be able to install mount points in
@@ -3570,9 +3816,10 @@ system namespace is set up for executed processes, and a temporary file system i
 This option may be specified more than once, in which case temporary file systems are mounted on all listed mount
 points. If the empty string is assigned to this option, the list is reset, and all prior assignments have no effect.
 Each mount point may optionally be suffixed with a colon (" `:`") and mount options such as
-" `size=10%`" or " `ro`". By default, each temporary file system is mounted
-with " `nodev,strictatime,mode=0755`". These can be disabled by explicitly specifying the corresponding
-mount options, e.g., " `dev`" or " `nostrictatime`".
+" `size=20%`" or " `ro`". By default, each temporary file system is mounted
+with " `nodev,strictatime,mode=0755,size=10%,nr_inodes=400k`". These can be disabled or
+overridden by explicitly specifying the corresponding mount options, e.g., " `dev`",
+" `nostrictatime`", or " `size=20%`".
 
 This is useful to hide files or directories not relevant to the processes invoked by the unit, while necessary
 files or directories can be still accessed by combining with `BindPaths=` or
@@ -3621,9 +3868,11 @@ for details. This has the side effect of adding `Wants=` and
 [systemd-tmpfiles-setup.service(8)](systemd-tmpfiles-setup.service.html#)
 is added.
 
-If " `disconnected`", the directories will be backed by a completely new tmpfs
-instance, meaning that the storage is fully disconnected from the host namespace. The tmpfs instance
-does not shared with other units even if the `JoinsNamespaceOf=` directive is used.
+If " `disconnected`", the directories will each be backed by a completely new
+tmpfs instance, meaning that the storage is fully disconnected from the host namespace. Each tmpfs
+instance is mounted with " `nodev,strictatime,mode=1777,size=10%,nr_inodes=400k`". The
+tmpfs instances are not shared with other units even if the `JoinsNamespaceOf=`
+directive is used.
 If `DefaultDependencies=no` is specified,
 `RequiresMountsFor=/WantsMountsFor=` for `/var/` is not
 specified, and `RootDirectory=/RootImage=` is not specified, then a new tmpfs is
@@ -4082,13 +4331,14 @@ Added in version 232.
 ### RestrictAddressFamilies=
 
 Restricts the set of socket address families accessible to the processes of this
-unit. Takes " `none`", or a space-separated list of address family names to
+unit. Takes " `none`", or a comma- or space-separated list of address family names to
 allow-list, such as `AF_UNIX`, `AF_INET` or
 `AF_INET6`, see
 [address\_families(7)](https://man7.org/linux/man-pages/man7/address_families.7.html)
-for all possible options. When " `none`" is specified, then all address
-families will be denied. When prefixed with " `~`" the listed address
-families will be applied as deny list, otherwise as allow list.
+for all possible options. The names can be specified with or without the " `AF_`"
+prefix. When " `none`" is specified, then all address families will be denied. When
+prefixed with " `~`" the listed address families will be applied as deny list,
+otherwise as allow list.
 
 By default, no restrictions apply, all address families are accessible to processes. If
 assigned the empty string, any previous address family restriction changes are undone. This setting
@@ -4106,27 +4356,81 @@ system call only. Sockets passed into the process by other means (for example, b
 activation with socket units, see
 [systemd.socket(5)](systemd.socket.html#))
 are unaffected. Also, sockets created with `socketpair()` (which creates connected
-AF\_UNIX sockets) or the
-[io\_uring(7)](https://man7.org/linux/man-pages/man7/io_uring.7.html)
-functions, are not affected. Thus, it is recommended to combined this setting with
+AF\_UNIX sockets) are not affected. Thus, it is recommended to combine this setting with
 `SystemCallFilter=@service`, to only allow a limited subset of system calls.
 
-Note that this option is limited to some ABIs, in particular x86-64, but currently has no
-effect on 32-bit x86, s390, s390x, mips, mips-le, ppc, ppc-le, ppc64, or ppc64-le, and is ignored. On
-systems supporting multiple ABIs (such as x86/x86-64) it is recommended to turn off alternative ABIs
-for services, so that they cannot be used to circumvent the restrictions of this option.
-Specifically, it is recommended to combine this option with
-`SystemCallArchitectures=native` or similar.
+On kernels that support io\_uring BPF filters (Linux 7.0 and newer), this setting also applies
+to sockets created with the `IORING_OP_SOCKET` operation of
+[io\_uring(7)](https://man7.org/linux/man-pages/man7/io_uring.7.html).
+Such requests fail with `EACCES` for denied address families. The restriction
+applies to all io\_uring instances that the processes of the unit create, but not to io\_uring
+instances that they receive from other processes. On such kernels,
+`IORING_REGISTER_RESTRICTIONS` without an io\_uring instance fails with
+`EPERM` for the processes of the unit. On older kernels, sockets created with
+io\_uring are not affected.
+
+Note that the system call restriction of this option is limited to some ABIs, in particular
+x86-64, but currently has no effect on 32-bit x86, s390, s390x, mips, mips-le, ppc, ppc-le, ppc64, or
+ppc64-le, and is ignored. The io\_uring restriction applies on all ABIs. On systems supporting
+multiple ABIs (such as x86/x86-64) it is recommended to turn off alternative ABIs for services, so
+that they cannot be used to circumvent the restrictions of this option. Specifically, it is
+recommended to combine this option with `SystemCallArchitectures=native` or similar.
+
 
 Added in version 211.
 
+### IOUringFilter=
+
+Restricts the
+[io\_uring(7)](https://man7.org/linux/man-pages/man7/io_uring.7.html)
+operations that the processes of this unit may submit. Takes a comma- or space-separated list of
+operation names. The name of an operation is its `IORING_OP_` constant in lower
+case and without the prefix, for example " `read`" for
+`IORING_OP_READ`, or " `uring_cmd`" for
+`IORING_OP_URING_CMD`. If the list is prefixed with " `~`", the
+listed operations are denied (deny-listing). Otherwise, only the listed operations are allowed
+(allow-listing). An allow list also denies the operations of newer kernels that systemd doesn't
+know, even though the kernel reports them as supported. Operation names that systemd doesn't know
+are ignored. Use **systemd-analyze io-uring-filter** to list the operations that
+systemd knows.
+
+This option may be specified more than once, in which case the lists are merged. If the first
+assignment starts with " `~`", the list is a deny list, otherwise it is an allow list.
+Later assignments of the other type remove the listed operations from the list. If the empty string
+is assigned, the list is reset and all prior assignments have no effect. This setting does not
+affect commands prefixed with " `+`".
+
+Requests for denied operations fail with `EACCES`. The restriction applies
+to all io\_uring instances that the processes of the unit create, but not to io\_uring instances that
+they receive from other processes. `IORING_REGISTER_RESTRICTIONS` without an
+io\_uring instance fails with `EPERM` for the processes of the unit.
+
+This setting requires a kernel with io\_uring BPF filters (Linux 7.0 or newer). On older
+kernels, `io_uring_setup()` fails with `ENOSYS` for the
+processes of the unit instead, so that programs fall back to regular system calls. If seccomp is not
+available either, this setting has no effect.
+
+Example: to deny passthrough commands to drivers and zero-copy network operations, use:
+
+
+```
+IOUringFilter=~uring_cmd uring_cmd128 send_zc sendmsg_zc recv_zc
+```
+
+`SystemCallFilter=`, `RestrictAddressFamilies=`, and
+`RestrictSUIDSGID=` apply to the equivalent io\_uring operations as well. To deny
+io\_uring entirely, use `SystemCallFilter=~io_uring_setup`.
+
+Added in version 263.
+
 ### RestrictFileSystems=
 
-Restricts the set of filesystems processes of this unit can open files on. Takes a space-separated
-list of filesystem names. Any filesystem listed is made accessible to the unit's processes, access to filesystem
-types not listed is prohibited (allow-listing). If the first character of the list is " `~`", the
-effect is inverted: access to the filesystems listed is prohibited (deny-listing). If the empty string is assigned,
-access to filesystems is not restricted.
+Restricts the set of filesystems processes of this unit can open files on. Takes a
+comma- or space-separated list of filesystem names. Any filesystem listed is made accessible to the
+unit's processes, access to filesystem types not listed is prohibited (allow-listing). If the first
+character of the list is " `~`", the effect is inverted: access to the filesystems listed
+is prohibited (deny-listing). If the empty string is assigned, access to filesystems is not
+restricted.
 
 If you specify both types of this option (i.e. allow-listing and deny-listing), the first encountered will take
 precedence and will dictate the default action (allow access to the filesystem or deny it). Then the next occurrences
@@ -4206,9 +4510,15 @@ the [unshare(2)](https://man7.org/linux/man-pages/man2/unshare.2.html),
 [setns(2)](https://man7.org/linux/man-pages/man2/setns.2.html) system calls, taking
 the specified flags parameters into account. Note that — if this option is used — in addition to restricting
 creation and switching of the specified types of namespaces (or all of them, if true) access to the
-`setns()` system call with a zero flags parameter is prohibited. This setting is only
-supported on x86, x86-64, mips, mips-le, mips64, mips64-le, mips64-n32, mips64-le-n32, ppc64, ppc64-le, s390
-and s390x, and enforces no restrictions on other architectures.
+`setns()` system call with a zero flags parameter is prohibited. If mount namespaces are
+restricted, the other ways of creating mount namespaces are prohibited as well:
+`unshare()` with the `UNSHARE_EMPTY_MNTNS` flag,
+[open\_tree(2)](https://man7.org/linux/man-pages/man2/open_tree.2.html) and
+`open_tree_attr()` with the `OPEN_TREE_CLONE` or
+`OPEN_TREE_NAMESPACE` flags, and
+[fsmount(2)](https://man7.org/linux/man-pages/man2/fsmount.2.html).
+This setting is only supported on x86, x86-64, mips, mips-le, mips64, mips64-le, mips64-n32,
+mips64-le-n32, ppc64, ppc64-le, s390 and s390x, and enforces no restrictions on other architectures.
 
 Example: if a unit has the following,
 
@@ -4293,7 +4603,7 @@ Accepts a list of BPF commands to allow or " `any`" to allow everything.
 Defaults to none. The accepted values are:
 
 
-`BPFMapCreate` `BPFMapLookupElem` `BPFMapUpdateElem` `BPFMapDeleteElem` `BPFMapGetNextKey` `BPFProgLoad` `BPFObjPin` `BPFObjGet` `BPFProgAttach` `BPFProgDetach` `BPFProgTestRun` `BPFProgGetNextId` `BPFMapGetNextId` `BPFProgGetFdById` `BPFMapGetFdById` `BPFObjGetInfoByFd` `BPFProgQuery` `BPFRawTracepointOpen` `BPFBtfLoad` `BPFBtfGetFdById` `BPFTaskFdQuery` `BPFMapLookupAndDeleteElem` `BPFMapFreeze` `BPFBtfGetNextId` `BPFMapLookupBatch` `BPFMapLookupAndDeleteBatch` `BPFMapUpdateBatch` `BPFMapDeleteBatch` `BPFLinkCreate` `BPFLinkUpdate` `BPFLinkGetFdById` `BPFLinkGetNextId` `BPFEnableStats` `BPFIterCreate` `BPFLinkDetach` `BPFProgBindMap` `BPFTokenCreate` `BPFProgStreamReadByFd` `BPFProgAssocStructOps`
+`BPFMapCreate` `BPFMapLookupElem` `BPFMapUpdateElem` `BPFMapDeleteElem` `BPFMapGetNextKey` `BPFProgLoad` `BPFObjPin` `BPFObjGet` `BPFProgAttach` `BPFProgDetach` `BPFProgTestRun` `BPFProgGetNextId` `BPFMapGetNextId` `BPFProgGetFdById` `BPFMapGetFdById` `BPFObjGetInfoByFd` `BPFProgQuery` `BPFRawTracepointOpen` `BPFBtfLoad` `BPFBtfGetFdById` `BPFTaskFdQuery` `BPFMapLookupAndDeleteElem` `BPFMapFreeze` `BPFBtfGetNextId` `BPFMapLookupBatch` `BPFMapLookupAndDeleteBatch` `BPFMapUpdateBatch` `BPFMapDeleteBatch` `BPFLinkCreate` `BPFLinkUpdate` `BPFLinkGetFdById` `BPFLinkGetNextId` `BPFEnableStats` `BPFIterCreate` `BPFLinkDetach` `BPFProgBindMap` `BPFTokenCreate` `BPFProgStreamReadByFd` `BPFProgAssocStructOps` `BPFProgStreamOpen`
 
 This will set the `delegate_cmds` bpffs mount option.
 
@@ -4352,7 +4662,8 @@ Added in version 258.
 Takes a boolean argument. If set, locks down the [personality(2)](https://man7.org/linux/man-pages/man2/personality.2.html) system
 call so that the kernel execution domain may not be changed from the default or the personality selected with
 `Personality=` directive. This may be useful to improve security, because odd personality
-emulations may be poorly tested and source of vulnerabilities.
+emulations may be poorly tested and source of vulnerabilities. The current personality may still be
+queried.
 
 Added in version 235.
 
@@ -4395,7 +4706,10 @@ the unit are refused. This restricts access to realtime task scheduling policies
 for details about these scheduling policies. Realtime scheduling policies may be used to monopolize CPU
 time for longer periods of time, and may hence be used to lock up or otherwise trigger Denial-of-Service
 situations on the system. It is hence recommended to restrict access to realtime scheduling to the few programs
-that actually require them. Defaults to off.
+that actually require them. Note that the scheduling policy passed to
+[sched\_setattr(2)](https://man7.org/linux/man-pages/man2/sched_setattr.2.html)
+cannot be inspected by the system call filter, hence that system call is refused altogether, including
+for non-realtime uses. Defaults to off.
 
 Added in version 231.
 
@@ -4419,6 +4733,14 @@ This setting is implemented using seccomp filtering. For system calls where the 
 passed directly as arguments, the call is denied only when the SUID or SGID bits are set. For system
 calls where those bits are passed indirectly and cannot be inspected by the filter, such as
 `openat2()`, the call is blocked entirely, regardless of the requested mode.
+
+On kernels that support io\_uring BPF filters (Linux 7.0 and newer), this setting also applies
+to the `IORING_OP_OPENAT` and `IORING_OP_OPENAT2` operations of
+[io\_uring(7)](https://man7.org/linux/man-pages/man7/io_uring.7.html).
+Requests that create a file with the SUID or SGID bits set fail with `EACCES`.
+io\_uring has no operations that change the mode of existing files. On such kernels,
+`IORING_REGISTER_RESTRICTIONS` without an io\_uring instance fails with
+`EPERM` for the processes of the unit.
 
 Added in version 242.
 
@@ -4508,9 +4830,9 @@ instances of the service manager in which case `PrivateUsers=` is implicitly ena
 
 ### SystemCallFilter=
 
-Takes a space-separated list of system call names or system call groups. If this
-setting is used, system calls executed by the unit processes except for the listed ones will result
-in the system call being denied (allow-listing). If the first character of the list is
+Takes a comma- or space-separated list of system call names or system call groups. If
+this setting is used, system calls executed by the unit processes except for the listed ones will
+result in the system call being denied (allow-listing). If the first character of the list is
 " `~`", the effect is inverted: only the listed system calls will be denied
 (deny-listing). This option may be specified more than once, in which case the filter masks are
 merged. If the empty string is assigned, the filter is reset, all prior assignments will have no
@@ -4531,6 +4853,23 @@ This takes precedence over the action specified in `SystemCallErrorNumber=`.
 
 This feature makes use of the Secure Computing Mode 2 interfaces of the kernel ('seccomp
 filtering') and is useful for enforcing a minimal sandboxing environment.
+
+On kernels that support io\_uring BPF filters (Linux 7.0 and newer), this setting also applies
+to the operations of
+[io\_uring(7)](https://man7.org/linux/man-pages/man7/io_uring.7.html),
+if the filter allows `io_uring_setup()`. An operation that can do the work of
+one or more system calls, such as `IORING_OP_OPENAT` or
+`IORING_OP_SOCKET`, is denied if the filter denies any of its equivalent system
+calls. **systemd-analyze io-uring-filter** lists the equivalent system calls of each
+operation. Operations of newer kernels that systemd doesn't know are not affected. Denied requests
+always fail with `EACCES`, regardless of
+`SystemCallErrorNumber=` and of the action of the system call. System calls that
+are denied with an error number of 0 do not affect io\_uring operations, since a denied request
+can't pretend to succeed. The restriction applies to all io\_uring instances that the processes of
+the unit create, but not to io\_uring instances that they receive from other processes. On such
+kernels, `IORING_REGISTER_RESTRICTIONS` without an io\_uring instance fails with
+`EPERM` for the processes of the unit. To filter individual io\_uring operations,
+use `IOUringFilter=`.
 
 Note that on systems supporting multiple ABIs (such as x86/x86-64) it is recommended to turn
 off alternative ABIs for services, so that they cannot be used to circumvent the restrictions of this
@@ -4648,8 +4987,8 @@ Added in version 209.
 
 ### SystemCallLog=
 
-Takes a space-separated list of system call names. If this setting is used, all
-system calls executed by the unit processes for the listed ones will be logged. If the first
+Takes a comma- or space-separated list of system call names. If this setting is used,
+all system calls executed by the unit processes for the listed ones will be logged. If the first
 character of the list is " `~`", the effect is inverted: all system calls except the
 listed system calls will be logged. This feature makes use of the Secure Computing Mode 2 interfaces
 of the kernel ('seccomp filtering') and is useful for auditing or setting up a minimal sandboxing
@@ -4819,8 +5158,9 @@ Added in version 235.
 
 Controls where file descriptor 0 (STDIN) of the executed processes is connected to. Takes one
 of `null`, `tty`, `tty-force`, `tty-fail`,
-`data`, `file:path`, `socket` or
-`fd:name`.
+`tty-graceful`, `data`, `file:path`,
+`socket`, `fd:name`, `broker` or
+`broker-log`.
 
 If `null` is selected, standard input will be connected to `/dev/null`,
 i.e. all read attempts by the process will result in immediate EOF.
@@ -4836,6 +5176,16 @@ from the terminal.
 
 `tty-fail` is similar to `tty`, but if the terminal already has a
 controlling process start-up of the executed process fails.
+
+`tty-graceful` is similar to `tty`, except if `TTYPath=` is
+_not set_ and the system has no usable console (i.e.
+`/dev/console` does not exist, the kernel has no console registered, or the console
+is " `ttynull`"): then standard input is connected to `/dev/null` instead,
+and standard output and error are connected to the journal if they are set to `inherit`
+(the default) or `tty`. This is useful for programs that interact with the user if possible,
+but have a non-interactive fallback.
+
+Added in version 263.
 
 The `data` option may be used to configure arbitrary textual or binary data to pass via
 standard input to the executed process. The data to pass is configured via
@@ -4871,6 +5221,22 @@ matches are found, the first one will be used. See `FileDescriptorName=` in
 [systemd.socket(5)](systemd.socket.html#) for more
 details about named file descriptors and their ordering.
 
+The `broker` and `broker-log` options connect standard input to a
+pseudo TTY allocated on the fly by
+[systemd-ptybrokerd.service(8)](systemd-ptybrokerd.service.html#). The
+broker allocates the pseudo TTY pair and retains its frontend (i.e. the "master" side), while the
+backend (i.e. the "slave" side) is installed as the executed process' standard input, and the process
+becomes the controlling process of the terminal. Unlike `tty` this does not require a
+physical terminal device to be configured via `TTYPath=`, and hence works even in
+contexts where no console is available, for example fully headless systems. With `broker`
+anything the process writes to the terminal is discarded, while with `broker-log` the
+output is additionally forwarded to the logs. The terminal type and dimensions of the allocated pseudo
+TTY (as exposed via `$TERM`, `$COLORTERM`, `$NO_COLOR`
+and the terminal window size) are derived from the unit's `Environment=` and
+`TTYColumns=`/ `TTYRows=` settings. When one of these options is used the
+unit gains implicit `After=` and `Wants=` dependencies on
+`systemd-ptybrokerd.socket`.
+
 This setting defaults to `null`, unless
 `StandardInputText=`/ `StandardInputData=` are set, in which case it
 defaults to `data`.
@@ -4882,7 +5248,8 @@ to. Takes one of `inherit`, `null`, `tty`,
 `journal`, `kmsg`, `journal+console`,
 `kmsg+console`, `file:path`,
 `append:path`, `truncate:path`,
-`socket` or `fd:name`.
+`socket`, `fd:name`, `broker` or
+`broker-log`.
 
 `inherit` duplicates the file descriptor of standard input for standard output.
 
@@ -4965,6 +5332,19 @@ its containing socket unit. If multiple matches are found, the first one will be
 [systemd.socket(5)](systemd.socket.html#)
 for more details about named descriptors and their ordering.
 
+The `broker` and `broker-log` options connect standard output to a
+pseudo TTY allocated on the fly by
+[systemd-ptybrokerd.service(8)](systemd-ptybrokerd.service.html#),
+with the same semantics as described for `StandardInput=` above. (Note however that
+the process becomes the controlling process of the allocated terminal only if standard _input_
+is connected to it, too.) With
+`broker` the terminal output is discarded, with `broker-log` it is
+forwarded to the logs. This is useful to provide a process with a fully featured terminal on its
+standard output even on systems that have no physical console, without having to allocate and manage
+the pseudo TTY manually. When one of these options is used the unit gains implicit
+`After=` and `Wants=` dependencies on
+`systemd-ptybrokerd.socket`.
+
 If the standard output (or error output, see below) of a unit is connected to the journal or
 the kernel log buffer, the unit will implicitly gain a dependency of type `After=`
 on `systemd-journald.socket` (also see the "Implicit Dependencies" section
@@ -4975,8 +5355,9 @@ writing text to stderr will not work. To mitigate this use the construct **echo 
 **>&2** instead, which is mostly equivalent and avoids this pitfall.
 
 If `StandardInput=` is set to one of `tty`, `tty-force`,
-`tty-fail`, `socket`, or `fd:name`, this
-setting defaults to `inherit`.
+`tty-fail`, `tty-graceful`, `socket`,
+`fd:name`, `broker`, or `broker-log`,
+this setting defaults to `inherit`.
 
 In other cases, this setting defaults to the value set with `DefaultStandardOutput=` in
 [systemd-system.conf(5)](systemd-system.conf.html#), which

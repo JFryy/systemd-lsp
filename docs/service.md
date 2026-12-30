@@ -526,6 +526,43 @@ reached after
 `RestartSteps` \+ 1
 steps.
 
+The total wait until the first restart at `RestartMaxDelaySec=` is
+
+( `RestartMaxDelaySec` \\* _ratio_ \- `RestartSec`) / (_ratio_ \- 1)
+, or 310s in the example above. This excludes the time each start, run, and stop
+takes, and any delay added by `RestartRandomizedDelaySec=`.
+
+Use **systemd-analyze restart-delays** to show the restart delays and their
+cumulative total, and check whether the start rate limit rejects a restart. See
+[systemd-analyze(1)](systemd-analyze.html#).
+
+Restarts stop when the start rate limit is hit, see
+`StartLimitIntervalSec=` and `StartLimitBurst=` in
+[systemd.unit(5)](systemd.unit.html#).
+The defaults come from `DefaultStartLimitIntervalSec=` and
+`DefaultStartLimitBurst=` in
+[systemd-system.conf(5)](systemd-system.conf.html#).
+With the built-in defaults of 5 starts in 10s, the example restarts indefinitely.
+
+The start limit example below assumes that the restart counter and start rate limit are reset
+before the first start, for example by **systemctl reset-failed**. Earlier starts in
+the current rate limit interval may cause an earlier failure. If the interval expires during the
+restart sequence, the service may restart indefinitely. A successful restart does not reset the
+restart counter. After starting, the service can reset the restart counter with
+" `RESTART_RESET=1`", see
+[sd\_notify(3)](sd_notify.html#).
+
+To make the unit fail once the delay reaches `RestartMaxDelaySec=`, set
+`StartLimitBurst=` to `RestartSteps` \+ 1, and set
+`StartLimitIntervalSec=` to more than the total plus the time the service takes to
+start, run, and stop each time. For the example above:
+
+```
+[Unit]
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+```
+
 This setting is effective only if `RestartMaxDelaySec=` is also set and
 `RestartSec=` is not zero.
 
@@ -537,6 +574,10 @@ Configures the longest time to sleep before restarting a service
 as the interval goes up with `RestartSteps=`. Takes a value
 in the same format as `RestartSec=`, or " `infinity`"
 to disable the setting. Defaults to " `infinity`".
+
+**systemd-analyze restart-delays** shows the delays of a service and whether the
+start rate limit stops its restarts, see
+[systemd-analyze(1)](systemd-analyze.html#).
 
 This setting is effective only if `RestartSteps=` is also set and
 `RestartSec=` is not zero.
@@ -953,15 +994,13 @@ configured commands the same way. Defaults to false.
 
 ### NonBlocking=
 
-Set the `O_NONBLOCK` flag for all file descriptors passed via
-socket-based activation. If true, all file descriptors >= 3 (i.e. all except stdin, stdout, stderr),
-excluding those passed in via the file descriptor storage logic (see
-`FileDescriptorStoreMax=` for details), will have the
-`O_NONBLOCK` flag set and hence are in non-blocking mode. This option is only
-useful in conjunction with a socket unit, as described in
-[systemd.socket(5)](systemd.socket.html#)
-and has no effect on file descriptors which were previously saved in the file-descriptor store for
-example. Defaults to false.
+Set the `O_NONBLOCK` flag for all file descriptors >= 3 passed
+from socket units (as described in
+[systemd.socket(5)](systemd.socket.html#)).
+Standard input, output, and error are not affected, nor are descriptors from other sources,
+such as those from file descriptor storage (see `FileDescriptorStoreMax=`),
+`OpenFile=`, or the `ExtraFileDescriptors` D-Bus property.
+Defaults to false.
 
 Note that if the same socket unit is configured to be passed to multiple service units (via the
 `Sockets=` setting, see below), and these services have different

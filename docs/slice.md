@@ -11,15 +11,14 @@ describes the path to the slice from the root slice. The root slice is named `-.
 is located in the root slice `-.slice`.
 
 
-Note that slice units cannot be templated, nor is possible to add multiple names to a slice unit by creating
+Note that slice units cannot be templated, nor is it possible to add multiple names to a slice unit by creating
 additional symlinks to its unit file.
 
-By default, service and scope units are placed in
-`system.slice`, virtual machines and containers
-registered with
+By default, system service and scope units are placed in
+`system.slice`, user service and scope units are placed in
+`app.slice`, virtual machines and containers registered with
 [systemd-machined(8)](systemd-machined.html#)
-are found in `machine.slice`, and user sessions
-handled by
+are found in `machine.slice`, and user sessions handled by
 [systemd-logind(8)](systemd-logind.html#)
 in `user.slice`. See
 [systemd.special(7)](systemd.special.html#)
