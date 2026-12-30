@@ -23,6 +23,21 @@ const (
 	reset = "\033[0m"
 )
 
+func (f *fetcher) loadManual(url string, backend Backend, filter string) (string, []Directive, error) {
+	html, err := f.fetchHTML(url)
+	if err != nil {
+		return "", nil, err
+	}
+	directives, err := backend.ParseDirectives(html, filter)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(directives) == 0 {
+		return "", nil, fmt.Errorf("no directives found at %s", url)
+	}
+	return html, directives, nil
+}
+
 func main() {
 	generate := flag.Bool("generate", false, "Generate and write documentation files (default: check only)")
 	flag.Parse()
@@ -34,20 +49,15 @@ func main() {
 	fmt.Printf("Starting doc-sync (%s MODE) for %d pages\n", mode, len(config.Pages))
 
 	success, fail, mismatch := 0, 0, 0
+	fetcher := newFetcher()
 
+pages:
 	for i, page := range config.Pages {
 		fmt.Printf("[%d/%d] Processing: %s\n", i+1, len(config.Pages), page.Name)
 
-		htmlContent, err := fetchHTML(page.URL)
+		htmlContent, directives, err := fetcher.loadManual(page.URL, page.Backend, page.SectionFilter)
 		if err != nil {
-			fmt.Printf("%sError fetching %s: %v%s\n", red, page.Name, err, reset)
-			fail++
-			continue
-		}
-
-		directives, err := page.Backend.ParseDirectives(htmlContent, page.SectionFilter)
-		if err != nil {
-			fmt.Printf("%sError parsing directives for %s: %v%s\n", red, page.Name, err, reset)
+			fmt.Printf("%sError loading %s: %v%s\n", red, page.Name, err, reset)
 			fail++
 			continue
 		}
@@ -60,17 +70,15 @@ func main() {
 		// For directive name list (.txt files), merge shared directives for validation
 		// This ensures LSP knows which directives are valid in each section
 		directivesForValidation := append([]Directive{}, directives...)
-		if includes, ok := config.SharedIncludes[page.Name]; ok {
-			for _, sharedPage := range includes {
-				if url, ok := config.SharedPages[sharedPage]; ok {
-					if html, err := fetchHTML(url); err == nil {
-						if shared, err := systemdBackend.ParseDirectives(html, ""); err == nil {
-							directivesForValidation = mergeDirectives(directivesForValidation, shared)
-							fmt.Printf("  + Merged %d directive names from %s (for validation)\n", len(shared), sharedPage)
-						}
-					}
-				}
+		for _, sharedPage := range config.SharedIncludes[page.Name] {
+			_, shared, err := fetcher.loadManual(config.SharedPages[sharedPage], systemdBackend, "")
+			if err != nil {
+				fmt.Printf("%sError loading %s for %s: %v%s\n", red, sharedPage, page.Name, err, reset)
+				fail++
+				continue pages
 			}
+			directivesForValidation = mergeDirectives(directivesForValidation, shared)
+			fmt.Printf("  + Merged %d directive names from %s (for validation)\n", len(shared), sharedPage)
 		}
 
 		names := directivesToNames(directivesForValidation)
